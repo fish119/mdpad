@@ -1,0 +1,296 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Workspace {
+    pub path: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct AppConfig {
+    #[serde(default)]
+    workspaces: Vec<Workspace>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeNode {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub children: Option<Vec<TreeNode>>,
+}
+
+/// 与笔记无关、可安全跳过的目录名（.git 等隐藏目录已由「以 . 开头」规则覆盖）。
+const IGNORED_DIRS: &[&str] = &[
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "out",
+    "__pycache__",
+    ".idea",
+    ".vscode",
+    ".venv",
+    "venv",
+];
+
+fn load_config() -> Result<AppConfig, String> {
+    let path = crate::config_path().map_err(|e| e.to_string())?;
+    if !path.exists() {
+        return Ok(AppConfig::default());
+    }
+    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    serde_json::from_str(&content).map_err(|e| e.to_string())
+}
+
+fn save_config(config: &AppConfig) -> Result<(), String> {
+    let path = crate::config_path().map_err(|e| e.to_string())?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let content = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
+    fs::write(&path, content).map_err(|e| e.to_string())
+}
+
+fn normalize_path(path: &str) -> String {
+    path.trim().trim_end_matches(['/', '\\']).to_string()
+}
+
+fn paths_equal(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.to_lowercase() == b.to_lowercase()
+    } else {
+        a == b
+    }
+}
+
+fn folder_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// 工作区配置（仅操作 config.json，绝不触碰磁盘文件）
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn list_workspaces() -> Result<Vec<Workspace>, String> {
+    Ok(load_config()?.workspaces)
+}
+
+#[tauri::command]
+pub fn add_workspace(path: String) -> Result<Vec<Workspace>, String> {
+    let path = normalize_path(&path);
+    if path.is_empty() {
+        return Err("未选择文件夹".into());
+    }
+    let meta = fs::metadata(&path).map_err(|e| format!("无法访问该文件夹：{e}"))?;
+    if !meta.is_dir() {
+        return Err("所选路径不是文件夹".into());
+    }
+
+    let mut config = load_config()?;
+    let exists = config.workspaces.iter().any(|w| paths_equal(&w.path, &path));
+    if !exists {
+        let name = folder_name(&path);
+        config.workspaces.push(Workspace { path, name });
+        save_config(&config)?;
+    }
+    Ok(config.workspaces)
+}
+
+#[tauri::command]
+pub fn remove_workspace(path: String) -> Result<Vec<Workspace>, String> {
+    let mut config = load_config()?;
+    config.workspaces.retain(|w| !paths_equal(&w.path, &path));
+    save_config(&config)?;
+    Ok(config.workspaces)
+}
+
+// ---------------------------------------------------------------------------
+// 目录树扫描
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn scan_dir(path: String) -> Result<Vec<TreeNode>, String> {
+    let dir = Path::new(&path);
+    if !dir.is_dir() {
+        return Err("文件夹不存在或无法访问".into());
+    }
+    Ok(read_dir_recursive(dir))
+}
+
+/// 递归扫描目录树。遇到无权限访问的子目录直接跳过，避免整棵树扫描失败。
+fn read_dir_recursive(dir: &Path) -> Vec<TreeNode> {
+    let mut nodes = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+
+    for entry in entries {
+        let Ok(entry) = entry else { continue };
+        let name = entry.file_name().to_string_lossy().to_string();
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let is_dir = file_type.is_dir();
+
+        if is_dir {
+            if name.starts_with('.') || IGNORED_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            let children = read_dir_recursive(&path);
+            nodes.push(TreeNode {
+                name,
+                path: path.to_string_lossy().to_string(),
+                is_dir: true,
+                children: Some(children),
+            });
+        } else if !name.starts_with('.') && name.to_lowercase().ends_with(".md") {
+            nodes.push(TreeNode {
+                name,
+                path: path.to_string_lossy().to_string(),
+                is_dir: false,
+                children: None,
+            });
+        }
+    }
+
+    nodes.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+
+    nodes
+}
+
+// ---------------------------------------------------------------------------
+// 新建 / 重命名 / 移动 / 回收站删除
+// ---------------------------------------------------------------------------
+
+fn validate_name(name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("名称不能为空".into());
+    }
+    if name == "." || name == ".." {
+        return Err("非法名称".into());
+    }
+    if name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
+        return Err("名称包含非法字符".into());
+    }
+    Ok(())
+}
+
+fn ensure_md_extension(name: &str) -> String {
+    let name = name.trim().to_string();
+    if name.to_lowercase().ends_with(".md") {
+        name
+    } else {
+        format!("{name}.md")
+    }
+}
+
+#[tauri::command]
+pub fn create_file(parent: String, name: String) -> Result<(), String> {
+    let name = ensure_md_extension(&name);
+    validate_name(&name)?;
+    let path = PathBuf::from(&parent).join(&name);
+    if path.exists() {
+        return Err("同名文件已存在".into());
+    }
+    fs::File::create(&path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn create_folder(parent: String, name: String) -> Result<(), String> {
+    validate_name(&name)?;
+    let path = PathBuf::from(&parent).join(&name);
+    if path.exists() {
+        return Err("同名文件夹已存在".into());
+    }
+    fs::create_dir(&path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rename_entry(path: String, new_name: String) -> Result<String, String> {
+    let new_name = new_name.trim().to_string();
+    validate_name(&new_name)?;
+    let old_path = PathBuf::from(&path);
+    let parent = old_path.parent().ok_or("无效路径")?;
+    let new_path = parent.join(&new_name);
+
+    if new_path == old_path {
+        return Ok(new_path.to_string_lossy().to_string());
+    }
+    if new_path.exists() {
+        return Err("目标名称已存在".into());
+    }
+    fs::rename(&old_path, &new_path).map_err(|e| e.to_string())?;
+    Ok(new_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn move_entry(from: String, to_dir: String) -> Result<(), String> {
+    let from_path = PathBuf::from(&from);
+    let name = from_path.file_name().ok_or("无效源路径")?;
+    let to_path = PathBuf::from(&to_dir).join(name);
+
+    if from_path == to_path {
+        return Ok(());
+    }
+    if to_path.exists() {
+        return Err("目标位置已存在同名项".into());
+    }
+    if Path::new(&to_dir).starts_with(&from_path) {
+        return Err("不能移动到自身或其子目录".into());
+    }
+
+    match fs::rename(&from_path, &to_path) {
+        Ok(_) => Ok(()),
+        Err(_) => {
+            // 跨盘符移动：先复制再清理源。
+            copy_recursive(&from_path, &to_path)?;
+            if from_path.is_dir() {
+                fs::remove_dir_all(&from_path).map_err(|e| e.to_string())?;
+            } else {
+                fs::remove_file(&from_path).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    if src.is_dir() {
+        fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+        for entry in fs::read_dir(src).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let src_child = entry.path();
+            let dst_child = dst.join(entry.file_name());
+            copy_recursive(&src_child, &dst_child)?;
+        }
+    } else {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::copy(src, dst).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_to_trash(path: String) -> Result<(), String> {
+    trash::delete(&path).map_err(|e| e.to_string())
+}

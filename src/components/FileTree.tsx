@@ -1,0 +1,197 @@
+import { useRef, useState } from 'react'
+import type { DragEvent, MouseEvent } from 'react'
+import type { NodeKind, TreeNode, Workspace } from '../types'
+
+interface TreeProps {
+  workspaces: Workspace[]
+  trees: Record<string, TreeNode[]>
+  expanded: Set<string>
+  selected: string | null
+  onToggle: (path: string) => void
+  onSelect: (path: string) => void
+  onMenu: (e: MouseEvent, kind: NodeKind, node: { path: string; name: string }) => void
+  onMove: (from: string, toDir: string) => void
+}
+
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="12"
+      height="12"
+      className={`shrink-0 text-slate-400 transition-transform ${open ? 'rotate-90' : ''}`}
+    >
+      <path
+        d="M6 4l4 4-4 4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function FolderIcon({ root = false }: { root?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="14"
+      height="14"
+      className={`shrink-0 ${root ? 'text-sky-500' : 'text-amber-500'}`}
+    >
+      <path
+        d="M1.5 3A1.5 1.5 0 0 1 3 1.5h3l2 2H13A1.5 1.5 0 0 1 14.5 5v7A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12V3z"
+        fill="currentColor"
+      />
+    </svg>
+  )
+}
+
+function FileIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" className="shrink-0 text-slate-400">
+      <path
+        d="M4 1.5h5l3 3V13a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 2 13V3a1.5 1.5 0 0 1 2-1.5z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
+    </svg>
+  )
+}
+
+export function FileTree({
+  workspaces,
+  trees,
+  expanded,
+  selected,
+  onToggle,
+  onSelect,
+  onMenu,
+  onMove,
+}: TreeProps) {
+  const [dragging, setDragging] = useState<string | null>(null)
+  const [dropTarget, setDropTarget] = useState<string | null>(null)
+  const draggingRef = useRef<string | null>(null)
+
+  function startDrag(e: DragEvent<HTMLDivElement>, path: string) {
+    draggingRef.current = path
+    setDragging(path)
+    e.dataTransfer.setData('text/plain', path)
+    e.dataTransfer.effectAllowed = 'move'
+  }
+
+  function endDrag() {
+    draggingRef.current = null
+    setDragging(null)
+    setDropTarget(null)
+  }
+
+  function handleDrop(e: DragEvent<HTMLDivElement>, toDir: string) {
+    e.preventDefault()
+    const from = draggingRef.current
+    setDragging(null)
+    setDropTarget(null)
+    if (from && from !== toDir) onMove(from, toDir)
+  }
+
+  function rowClass(isSelected: boolean, isDropTarget: boolean, isDragging: boolean) {
+    let cls = 'flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-sm select-none '
+    if (isDropTarget) cls += 'bg-emerald-200 ring-1 ring-emerald-400 '
+    else if (isSelected) cls += 'bg-emerald-100 '
+    else cls += 'hover:bg-slate-100 '
+    if (isDragging) cls += 'opacity-40'
+    return cls
+  }
+
+  function renderNode(node: TreeNode, depth: number) {
+    const isExpanded = expanded.has(node.path)
+    const hasChildren = node.isDir && !!node.children && node.children.length > 0
+    const isSelected = selected === node.path
+    const isDragging = dragging === node.path
+    const isDropTarget = dropTarget === node.path
+
+    return (
+      <div key={node.path}>
+        <div
+          className={rowClass(isSelected, isDropTarget, isDragging)}
+          style={{ paddingLeft: depth * 14 + 6 }}
+          title={node.path}
+          onClick={() => (node.isDir ? onToggle(node.path) : onSelect(node.path))}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            onMenu(e, node.isDir ? 'folder' : 'file', { path: node.path, name: node.name })
+          }}
+          draggable
+          onDragStart={(e) => startDrag(e, node.path)}
+          onDragEnd={endDrag}
+          onDragOver={
+            node.isDir
+              ? (e) => {
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'move'
+                  if (dropTarget !== node.path) setDropTarget(node.path)
+                }
+              : undefined
+          }
+          onDrop={node.isDir ? (e) => handleDrop(e, node.path) : undefined}
+        >
+          <span className="flex w-3 shrink-0 items-center justify-center">
+            {node.isDir && hasChildren ? <Chevron open={isExpanded} /> : null}
+          </span>
+          {node.isDir ? <FolderIcon /> : <FileIcon />}
+          <span className="truncate text-slate-700">{node.name}</span>
+        </div>
+        {node.isDir && isExpanded && node.children
+          ? node.children.map((child) => renderNode(child, depth + 1))
+          : null}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex-1 overflow-auto px-2 py-2">
+      {workspaces.map((ws) => {
+        const wsExpanded = expanded.has(ws.path)
+        const isDropTarget = dropTarget === ws.path
+        return (
+          <div key={ws.path}>
+            <div
+              className={`flex cursor-pointer items-center gap-1 rounded px-1 py-1 text-sm font-medium select-none ${
+                isDropTarget ? 'bg-emerald-200 ring-1 ring-emerald-400' : 'hover:bg-slate-100'
+              }`}
+              title={ws.path}
+              onClick={() => onToggle(ws.path)}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                onMenu(e, 'workspace', { path: ws.path, name: ws.name })
+              }}
+              onDragOver={(e) => {
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'move'
+                if (dropTarget !== ws.path) setDropTarget(ws.path)
+              }}
+              onDrop={(e) => handleDrop(e, ws.path)}
+            >
+              <span className="flex w-3 shrink-0 items-center justify-center">
+                <Chevron open={wsExpanded} />
+              </span>
+              <FolderIcon root />
+              <span className="truncate text-slate-800">{ws.name}</span>
+            </div>
+            {wsExpanded ? (trees[ws.path] ?? []).map((node) => renderNode(node, 1)) : null}
+          </div>
+        )
+      })}
+      {workspaces.length === 0 ? (
+        <p className="px-2 py-6 text-center text-xs text-slate-400">
+          尚未添加工作区，点击右上角「+」添加本地文件夹
+        </p>
+      ) : null}
+    </div>
+  )
+}

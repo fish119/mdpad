@@ -6,7 +6,7 @@
   - 初始化 Tauri v2 + React + TS + Vite + Tailwind CSS。
   - 按 `project_rules.md` 改造窗口初始化逻辑，将 WebView2 `data_directory` 与配置目录重定向到非 C 盘本地路径。
   - **验收标准**：`cargo tauri dev` 成功弹出窗口，且确认 `%LOCALAPPDATA%` 下未生成 `mdpad` 文件夹，而程序数据目录内成功生成了 `webview2` 文件夹。
-- [ ] **Step 3：多工作区与本地文件树（Rust + 左侧栏）**
+- [x] **Step 3：多工作区与本地文件树（Rust + 左侧栏）**
   - Rust 实现多根目录配置持久化（`data/config.json`）、目录树读取、新建/重命名/移动文件及 `trash` 回收站删除。
   - 前端实现多工作区折叠树、右键菜单与内部拖拽移动文件。
 - [ ] **Step 4：Tiptap v3 所见即所得编辑器与大纲导航**

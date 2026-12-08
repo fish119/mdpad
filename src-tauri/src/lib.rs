@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 use tauri::WebviewWindowBuilder;
 
-fn portable_data_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
+mod fs;
+
+pub(crate) fn portable_data_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let exe_path = std::env::current_exe()?;
     let exe_dir = exe_path
         .parent()
@@ -18,9 +20,25 @@ fn portable_data_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
     }
 }
 
+pub(crate) fn config_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    Ok(portable_data_dir()?.join("config.json"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            fs::list_workspaces,
+            fs::add_workspace,
+            fs::remove_workspace,
+            fs::scan_dir,
+            fs::create_file,
+            fs::create_folder,
+            fs::rename_entry,
+            fs::move_entry,
+            fs::delete_to_trash,
+        ])
         .setup(|app| {
             let webview_dir = portable_data_dir()?.join("webview2");
             std::fs::create_dir_all(&webview_dir)?;
@@ -36,6 +54,7 @@ pub fn run() {
 
             WebviewWindowBuilder::from_config(app, &window_config)?
                 .data_directory(webview_dir)
+                .disable_drag_drop_handler()
                 .build()?;
 
             Ok(())
