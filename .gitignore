@@ -1,0 +1,17 @@
+# Node & Vite
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Rust & Tauri 编译产物（体积极大，严禁入库）
+src-tauri/target/
+
+# 马克本便携数据与本地缓存（防泄露个人工作区配置与 WebView2 缓存）
+data/
+.dev-data/
+
+# 系统杂项与日志
+*.log
+.DS_Store
+Thumbs.db

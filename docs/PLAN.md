@@ -1,0 +1,21 @@
+# 马克本 (MDPad) - 极简 6 步实施计划
+
+- [ ] **Step 1：检查并补齐 Windows Rust 编译环境**
+  - 检测 `rustc`、`cargo` 及 Visual Studio C++ Build Tools 是否就绪（用户已有 Node.js 与 Git）。若缺失，给出清晰的一键安装命令并引导用户完成。
+- [ ] **Step 2：初始化 Tauri v2 骨架并验证“零 C 盘占用”**
+  - 初始化 Tauri v2 + React + TS + Vite + Tailwind CSS。
+  - 按 `project_rules.md` 改造窗口初始化逻辑，将 WebView2 `data_directory` 与配置目录重定向到非 C 盘本地路径。
+  - **验收标准**：`cargo tauri dev` 成功弹出窗口，且确认 `%LOCALAPPDATA%` 下未生成 `mdpad` 文件夹，而程序数据目录内成功生成了 `webview2` 文件夹。
+- [ ] **Step 3：多工作区与本地文件树（Rust + 左侧栏）**
+  - Rust 实现多根目录配置持久化（`data/config.json`）、目录树读取、新建/重命名/移动文件及 `trash` 回收站删除。
+  - 前端实现多工作区折叠树、右键菜单与内部拖拽移动文件。
+- [ ] **Step 4：Tiptap v3 所见即所得编辑器与大纲导航**
+  - 集成 `@tiptap/react`、`@tiptap/starter-kit`、`@tiptap/markdown`、`@tiptap/extension-table`。
+  - 打通点击文件加载、自动防抖保存、`Ctrl+S`、未保存提示以及右侧实时 TOC 大纲跳转。
+- [ ] **Step 5：攻克 Excel 表格双向复制粘贴（重点验收）**
+  - 独立实现 `src/utils/tableClipboard.ts`，并编写 Vitest 单元测试覆盖空单元格、空格、无表头表格等规整场景。
+  - 接入编辑器 `paste` / `copy` 拦截及“复制为 Excel”悬浮按钮。
+  - **验收标准**：打开本地 Excel 实测双向复制粘贴，格式规整、无多列粘成一列的问题。
+- [ ] **Step 6：文件外部变更监听与 Portable 便携版构建**
+  - Rust 增加 `notify` 监听，避免外部工具修改文件后未同步；微调界面留白、字体与表格样式。
+  - 执行 `cargo tauri build --no-bundle` 输出便携版 `mdpad.exe`，拷贝到独立测试目录实测零 C 盘占用。
