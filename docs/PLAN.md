@@ -1,8 +1,8 @@
 # 马克本 (MDPad) - 极简 6 步实施计划
 
-- [ ] **Step 1：检查并补齐 Windows Rust 编译环境**
+- [x] **Step 1：检查并补齐 Windows Rust 编译环境**
   - 检测 `rustc`、`cargo` 及 Visual Studio C++ Build Tools 是否就绪（用户已有 Node.js 与 Git）。若缺失，给出清晰的一键安装命令并引导用户完成。
-- [ ] **Step 2：初始化 Tauri v2 骨架并验证“零 C 盘占用”**
+- [x] **Step 2：初始化 Tauri v2 骨架并验证“零 C 盘占用”**
   - 初始化 Tauri v2 + React + TS + Vite + Tailwind CSS。
   - 按 `project_rules.md` 改造窗口初始化逻辑，将 WebView2 `data_directory` 与配置目录重定向到非 C 盘本地路径。
   - **验收标准**：`cargo tauri dev` 成功弹出窗口，且确认 `%LOCALAPPDATA%` 下未生成 `mdpad` 文件夹，而程序数据目录内成功生成了 `webview2` 文件夹。
