@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { open } from '@tauri-apps/plugin-dialog'
+import { open, save } from '@tauri-apps/plugin-dialog'
 import type { ContextMenuState, NameDialogState, NodeKind, TreeNode, Workspace } from './types'
 import {
   addWorkspace,
@@ -10,13 +10,18 @@ import {
   errMsg,
   listWorkspaces,
   moveEntry,
+  readFile,
   removeWorkspace,
   renameEntry,
   scanDir,
+  writeFile,
 } from './api'
 import { FileTree } from './components/FileTree'
 import { ContextMenu } from './components/ContextMenu'
 import { NameDialog } from './components/NameDialog'
+import { TiptapEditor, type TiptapEditorHandle } from './components/TiptapEditor'
+import { TocPanel, extractToc, type TocItem } from './components/TocPanel'
+import type { Editor } from '@tiptap/core'
 
 function isUnder(parent: string, child: string): boolean {
   const p = parent.toLowerCase()
@@ -24,35 +29,87 @@ function isUnder(parent: string, child: string): boolean {
   return c === p || c.startsWith(`${p}\\`) || c.startsWith(`${p}/`)
 }
 
+/** 从文件路径或标题里提取纯文件名（含扩展名）。 */
+function fileNameOf(path: string | null, fallbackTitle?: string): string {
+  if (path) return path.split(/[\\/]/).pop() ?? path
+  return fallbackTitle ?? '未命名'
+}
+
+/** 取文件所在目录，用于另存为时默认定位。 */
+function dirOf(path: string | null): string | null {
+  if (!path) return null
+  const idx = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'))
+  return idx >= 0 ? path.slice(0, idx) : null
+}
+
+type SaveGuardAction = 'save' | 'discard' | 'cancel'
+
+type SaveGuardState = {
+  visible: boolean
+  /** 弹窗后要执行的后续动作（切换文件 / 新建草稿 / 关闭），由调用方注入） */
+  onResolve: (action: SaveGuardAction) => void
+} | null
+
 export default function App() {
+  // ---------------- 工作区 & 目录树 ----------------
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [trees, setTrees] = useState<Record<string, TreeNode[]>>({})
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  const [selected, setSelected] = useState<string | null>(null)
+
+  // ---------------- 文档状态 ----------------
+  /** 当前打开文件的磁盘路径；null 表示内存草稿 */
+  const [currentPath, setCurrentPath] = useState<string | null>(null)
+  /** 编辑器当前 Markdown 内容 */
+  const [currentMd, setCurrentMd] = useState('')
+  /** 最近一次"已成功写盘"的内容快照 */
+  const [lastSavedMd, setLastSavedMd] = useState('')
+  /** 草稿重置序号：每次关闭/新建草稿递增，强制编辑器 remount 以清空内容 */
+  const [draftSeq, setDraftSeq] = useState(0)
+  /** dirty = 用户输入后尚未写盘；草稿模式下用 currentMd !== 空串 简化判断 */
+  const dirty = currentPath === null ? currentMd.trim().length > 0 : currentMd !== lastSavedMd
+
+  // ---------------- UI 状态 ----------------
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
   const [dialog, setDialog] = useState<NameDialogState | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** dirty 保护弹窗 */
+  const [guard, setGuard] = useState<SaveGuardState>(null)
+  /** 最近选中的工作区目录（另存为时默认定位） */
+  const lastSelectedDirRef = useRef<string | null>(null)
 
+  // ---------------- 编辑器 ref ----------------
+  const editorRef = useRef<TiptapEditorHandle | null>(null)
+
+  // ---------------- TOC ----------------
+  // 不再维护 editor state —— 直接从 ref 拿，彻底绕开闭包/订阅时机问题
+  const [tocItems, setTocItems] = useState<TocItem[]>([])
+  const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null)
+
+  // editor 实例就绪时立刻扫一次 + 订阅 update
+  function onEditorReady(inst: Editor) {
+    setTocItems(extractToc(inst))
+    inst.on('update', () => {
+      // 每次 update 再扫一次（兜底）
+      setTocItems(extractToc(inst))
+    })
+  }
+
+  // 每次 onChange 都扫 —— 最可靠的信号
+  function rescanTocNow() {
+    const ed = editorRef.current?.getEditor()
+    if (ed) setTocItems(extractToc(ed))
+  }
+
+  // ---------------- 防抖保存 ----------------
+  const debounceTimerRef = useRef<number | null>(null)
+
+  // ==========================================================================
+  // 初始化
+  // ==========================================================================
   useEffect(() => {
     loadInitial()
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  useEffect(() => {
-    if (!menu) return
-    function close() {
-      setMenu(null)
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') setMenu(null)
-    }
-    window.addEventListener('mousedown', close)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', close)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [menu])
 
   async function loadInitial() {
     try {
@@ -81,6 +138,9 @@ export default function App() {
     setTrees((prev) => ({ ...prev, ...next }))
   }
 
+  // ==========================================================================
+  // 工作区 / 目录树 操作
+  // ==========================================================================
   async function handleAddWorkspace() {
     try {
       const dir = await open({ directory: true, title: '选择要添加的本地文件夹' })
@@ -110,7 +170,9 @@ export default function App() {
         }
         return next
       })
-      setSelected((prev) => (prev && isUnder(path, prev) ? null : prev))
+      if (currentPath && isUnder(path, currentPath)) {
+        closeDocument()
+      }
     } catch (e) {
       setError(errMsg(e))
     }
@@ -135,9 +197,11 @@ export default function App() {
     if (!m) return
     switch (action) {
       case 'new-file':
+        lastSelectedDirRef.current = m.path
         setDialog({ mode: 'new-file', parentPath: m.path })
         break
       case 'new-folder':
+        lastSelectedDirRef.current = m.path
         setDialog({ mode: 'new-folder', parentPath: m.path })
         break
       case 'rename':
@@ -156,7 +220,9 @@ export default function App() {
     try {
       await deleteToTrash(path)
       await refreshAll(workspaces)
-      setSelected((prev) => (prev && isUnder(path, prev) ? null : prev))
+      if (currentPath && isUnder(path, currentPath)) {
+        closeDocument()
+      }
     } catch (e) {
       setError(errMsg(e))
     }
@@ -168,12 +234,25 @@ export default function App() {
     if (!d) return
     try {
       if (d.mode === 'new-file') {
-        await createFile(d.parentPath ?? '', value)
+        const parent = d.parentPath ?? ''
+        await createFile(parent, value)
+        // 新建完直接打开
+        const createdPath = `${parent.replace(/[/\\]$/, '')}\\${fileNameOf(null, ensureMd(value))}`
+        await refreshAll(workspaces)
+        // 等目录树刷新完再定位选中
+        setExpanded((prev) => {
+          const next = new Set(prev)
+          next.add(parent)
+          return next
+        })
+        await openFile(createdPath)
       } else if (d.mode === 'new-folder') {
         await createFolder(d.parentPath ?? '', value)
       } else if (d.mode === 'rename') {
         const newPath = await renameEntry(d.targetPath ?? '', value)
-        setSelected((prev) => (prev === d.targetPath ? newPath : prev))
+        if (currentPath === d.targetPath) {
+          setCurrentPath(newPath)
+        }
       }
       await refreshAll(workspaces)
     } catch (e) {
@@ -181,21 +260,266 @@ export default function App() {
     }
   }
 
+  function ensureMd(name: string): string {
+    return name.toLowerCase().endsWith('.md') ? name : `${name}.md`
+  }
+
   async function handleMove(from: string, toDir: string) {
     try {
       await moveEntry(from, toDir)
       await refreshAll(workspaces)
-      setSelected((prev) => (prev && isUnder(from, prev) ? null : prev))
+      if (currentPath && isUnder(from, currentPath)) {
+        setCurrentPath((prev) => prev?.replace(from, toDir) ?? prev)
+      }
     } catch (e) {
       setError(errMsg(e))
     }
   }
 
-  const selectedName = selected ? selected.split(/[\\/]/).pop() ?? selected : null
+  // ==========================================================================
+  // 文档切换 / 打开 / 关闭
+  // ==========================================================================
+  async function openFile(path: string) {
+    lastSelectedDirRef.current = dirOf(path)
+    // 如果当前有 dirty，需要先弹保护
+    if (dirty) {
+      await new Promise<SaveGuardAction>((resolve) => {
+        setGuard({ visible: true, onResolve: resolve })
+      }).then((action) => {
+        if (action === 'save') {
+          // 先保存再继续打开
+          void saveNow().then(() => openFileAfterGuard(path))
+        } else if (action === 'discard') {
+          openFileAfterGuard(path)
+        }
+        // cancel：不做任何事
+      })
+      return
+    }
+    openFileAfterGuard(path)
+  }
+
+  async function openFileAfterGuard(path: string) {
+    try {
+      const md = await readFile(path)
+      setCurrentPath(path)
+      setCurrentMd(md)
+      setLastSavedMd(md)
+      // 清空滚动状态
+      setActiveHeadingId(null)
+    } catch (e) {
+      setError(errMsg(e))
+    }
+  }
+
+  function closeDocument() {
+    setCurrentPath(null)
+    setCurrentMd('')
+    setLastSavedMd('')
+    setActiveHeadingId(null)
+    // 递增序号，强制编辑器 remount 清空内容（否则 key 不变时不会重建）
+    setDraftSeq((s) => s + 1)
+  }
+
+  // ==========================================================================
+  // 新建草稿
+  // ==========================================================================
+  async function handleNewDraft() {
+    if (dirty) {
+      const action = await new Promise<SaveGuardAction>((resolve) => {
+        setGuard({ visible: true, onResolve: resolve })
+      })
+      if (action === 'cancel') return
+      if (action === 'save') {
+        await saveNow()
+      }
+    }
+    closeDocument()
+  }
+
+  // ==========================================================================
+  // 保存逻辑
+  // ==========================================================================
+  /** 立即保存：草稿会走另存为弹窗；有 path 直接写盘。 */
+  async function saveNow() {
+    if (currentPath === null) {
+      return saveAsNewDraft()
+    }
+    try {
+      await writeFile(currentPath, currentMd)
+      setLastSavedMd(currentMd)
+    } catch (e) {
+      setError(errMsg(e))
+    }
+  }
+
+  /** 另存为：弹出系统对话框，确定后写盘并刷新目录树。 */
+  async function saveAsNewDraft() {
+    const defaultPath = lastSelectedDirRef.current
+      ? `${lastSelectedDirRef.current}\\未命名.md`
+      : undefined
+    const target = await save({
+      title: '另存为',
+      defaultPath,
+      filters: [
+        { name: 'Markdown', extensions: ['md'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+    })
+    if (target === null) return // 用户取消
+    try {
+      const finalPath = target.toLowerCase().endsWith('.md') ? target : `${target}.md`
+      await writeFile(finalPath, currentMd)
+      setCurrentPath(finalPath)
+      setLastSavedMd(currentMd)
+      await refreshAll(workspaces)
+      setExpanded((prev) => {
+        const next = new Set(prev)
+        const dir = dirOf(finalPath)
+        if (dir) next.add(dir)
+        return next
+      })
+      lastSelectedDirRef.current = dirOf(finalPath)
+    } catch (e) {
+      setError(errMsg(e))
+    }
+  }
+
+  // ==========================================================================
+  // 防抖自动保存
+  // ==========================================================================
+  const scheduleDebouncedSave = useCallback(
+    (md: string) => {
+      // 草稿模式不自动保存
+      if (currentPath === null) return
+      if (debounceTimerRef.current) {
+        window.clearTimeout(debounceTimerRef.current)
+      }
+      debounceTimerRef.current = window.setTimeout(() => {
+        if (md !== lastSavedMd) {
+          void writeFile(currentPath!, md)
+            .then(() => {
+              setLastSavedMd(md)
+            })
+            .catch((e) => setError(errMsg(e)))
+        }
+      }, 500)
+    },
+    [currentPath, lastSavedMd],
+  )
+
+  // 每次 currentMd 变化触发防抖
+  useEffect(() => {
+    scheduleDebouncedSave(currentMd)
+    return () => {
+      if (debounceTimerRef.current) {
+        window.clearTimeout(debounceTimerRef.current)
+        debounceTimerRef.current = null
+      }
+    }
+  }, [currentMd, scheduleDebouncedSave])
+
+  // ==========================================================================
+  // 快捷键 & 关闭拦截
+  // ==========================================================================
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      // Ctrl/Cmd + N：新建草稿
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        void handleNewDraft()
+        return
+      }
+      // Ctrl/Cmd + S：立即保存
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        void saveNow()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  useEffect(() => {
+    function onBeforeUnload(e: BeforeUnloadEvent) {
+      if (dirty) {
+        e.preventDefault()
+        e.returnValue = ''
+      }
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [dirty])
+
+  // ==========================================================================
+  // 编辑器回调：内容变更 / 实例就绪
+  // ==========================================================================
+  function onEditorChange(md: string) {
+    setCurrentMd(md)
+    // 每次内容变更立刻重扫 TOC —— 这是最可靠的时机，不会漏掉任何用户输入
+    rescanTocNow()
+  }
+
+  // ==========================================================================
+  // TOC 点击跳转：在 ProseMirror 内查找对应 heading 的 DOM 并平滑滚动
+  // ==========================================================================
+
+  function handleTocJump(_id: string, level: number) {
+    if (!editorRef.current) return
+    const tiptapDom = document.querySelector('.mdp-editor .ProseMirror') as HTMLElement | null
+    if (!tiptapDom) return
+    // 用 textContent + level 匹配（Tiptap heading 节点没有固定 id）
+    // 取当前 TOC 第一项里对应匹配：根据 level + 唯一标题文本
+    const items = tocItems
+    // 简单做法：按 level+text 全文匹配
+    // 但更稳健的方式：遍历编辑器节点找到匹配的 heading，用 editor.commands.focus('head', { scrollIntoView: true })
+    // 我们用 DOM 查询：
+    const allHeadings = tiptapDom.querySelectorAll<HTMLHeadingElement>(
+      'h1, h2, h3, h4',
+    )
+    const idx = items.findIndex((it) => it.level === level && it.id === _id)
+    if (idx >= 0 && allHeadings[idx]) {
+      const el = allHeadings[idx]
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      setActiveHeadingId(_id)
+      // 短暂高亮
+      el.style.transition = 'background 0.4s'
+      el.style.background = '#fef3c7'
+      window.setTimeout(() => {
+        el.style.background = ''
+      }, 600)
+    }
+  }
+
+  // ==========================================================================
+  // 其它：菜单关闭
+  // ==========================================================================
+  useEffect(() => {
+    if (!menu) return
+    function close() {
+      setMenu(null)
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setMenu(null)
+    }
+    window.addEventListener('mousedown', close)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', close)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [menu])
+
+  // ==========================================================================
+  // 渲染
+  // ==========================================================================
+  const displayName = fileNameOf(currentPath)
+  const fullPath = currentPath ?? ''
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-white text-slate-800">
-      <aside className="flex w-72 shrink-0 flex-col border-r border-slate-200 bg-slate-50">
+      {/* ===================== 左侧：目录树 ===================== */}
+      <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-slate-50">
         <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2">
           <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
             工作区
@@ -212,9 +536,9 @@ export default function App() {
           workspaces={workspaces}
           trees={trees}
           expanded={expanded}
-          selected={selected}
+          selected={currentPath}
           onToggle={toggleExpand}
-          onSelect={setSelected}
+          onSelect={(p) => void openFile(p)}
           onMenu={openMenu}
           onMove={handleMove}
         />
@@ -228,22 +552,131 @@ export default function App() {
         ) : null}
       </aside>
 
-      <main className="flex flex-1 items-center justify-center bg-stone-50 text-slate-400">
-        {selectedName ? (
-          <div className="text-center">
-            <p className="text-sm text-slate-500">{selectedName}</p>
-            <p className="mt-1 text-xs text-slate-400">编辑器将在 Step 4 接入</p>
+      {/* ===================== 中间：编辑画布 ===================== */}
+      <main className="flex min-w-0 flex-1 flex-col bg-stone-50">
+        {/* 极简状态条 */}
+        <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-1.5 text-xs shrink-0">
+          <span
+            className={`inline-block h-2 w-2 rounded-full ${
+              dirty ? 'bg-amber-400' : 'bg-emerald-500'
+            }`}
+            title={dirty ? '有未保存改动' : '已保存'}
+          />
+          <span className="font-medium text-slate-700 truncate">{displayName}</span>
+          {currentPath ? (
+            <span className="text-slate-400 truncate" title={fullPath}>
+              · {fullPath}
+            </span>
+          ) : (
+            <span className="text-slate-400">· 草稿（内存中，Ctrl+S 另存为落盘）</span>
+          )}
+          <span className="ml-auto text-[11px] text-slate-400">
+            Ctrl+S 保存 · Ctrl+N 新建
+          </span>
+          <button
+            onClick={() => {
+              if (dirty) {
+                // 直接弹 dirty 保护
+                setGuard({
+                  visible: true,
+                  onResolve: (action) => {
+                    setGuard(null)
+                    if (action === 'save') void saveNow().then(() => closeDocument())
+                    else if (action === 'discard') closeDocument()
+                    // cancel 什么都不做
+                  },
+                })
+              } else {
+                closeDocument()
+              }
+            }}
+            className="ml-1 flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+            title="关闭当前文档"
+          >
+            ×
+          </button>
+        </div>
+
+        {/* 
+          编辑区滚动容器：不用 flex 流布局，让白纸容器靠 mx-auto 绝对居中，
+          靠内容自然撑高（白纸会随 ProseMirror 内容变长而变长，背景色一路到底）
+          始终渲染 TiptapEditor —— 空内容就是空草稿纸，支持 Ctrl+N / 关闭后直接开始输入
+        */}
+        <div className="flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-3xl bg-white min-h-[calc(100vh-38px)] shadow-sm">
+            <TiptapEditor
+              key={currentPath ?? `draft-${draftSeq}`}
+              ref={(inst) => {
+                editorRef.current = inst
+              }}
+              initialContent={currentMd}
+              onReady={onEditorReady}
+              onChange={onEditorChange}
+            />
           </div>
-        ) : (
-          <div className="text-center">
-            <p className="text-sm">请在左侧选择一篇笔记</p>
-          </div>
-        )}
+        </div>
       </main>
 
+      {/* ===================== 右侧：TOC ===================== */}
+      <aside className="flex w-52 shrink-0 flex-col border-l border-slate-200 bg-white">
+        <div className="border-b border-slate-200 px-3 py-2">
+          <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+            大纲
+          </span>
+        </div>
+        <div className="toc-scroll flex-1 overflow-auto">
+          <TocPanel items={tocItems} activeId={activeHeadingId} onJump={handleTocJump} />
+        </div>
+      </aside>
+
+      {/* ===================== 右键菜单 ===================== */}
       {menu ? <ContextMenu state={menu} onSelect={handleMenuSelect} /> : null}
       {dialog ? (
         <NameDialog state={dialog} onConfirm={handleDialogConfirm} onCancel={() => setDialog(null)} />
+      ) : null}
+
+      {/* ===================== 未保存保护弹窗 ===================== */}
+      {guard?.visible ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="w-[360px] rounded-lg bg-white p-5 shadow-2xl">
+            <h3 className="mb-2 text-sm font-semibold text-slate-800">保存未保存的更改？</h3>
+            <p className="mb-5 text-xs text-slate-500">
+              「{displayName}」有尚未保存的修改。
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                onClick={() => {
+                  const cb = guard.onResolve
+                  setGuard(null)
+                  cb('cancel')
+                }}
+              >
+                取消
+              </button>
+              <button
+                className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50"
+                onClick={() => {
+                  const cb = guard.onResolve
+                  setGuard(null)
+                  cb('discard')
+                }}
+              >
+                放弃更改
+              </button>
+              <button
+                className="rounded bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-600"
+                onClick={() => {
+                  const cb = guard.onResolve
+                  setGuard(null)
+                  cb('save')
+                }}
+              >
+                保存
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   )

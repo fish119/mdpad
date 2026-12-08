@@ -37,6 +37,14 @@ export function deleteToTrash(path: string): Promise<void> {
   return invoke('delete_to_trash', { path })
 }
 
+export function readFile(path: string): Promise<string> {
+  return invoke('read_file', { path })
+}
+
+export function writeFile(path: string, content: string): Promise<void> {
+  return invoke('write_file', { path, content })
+}
+
 export function errMsg(e: unknown): string {
   if (typeof e === 'string') return e
   if (e instanceof Error) return e.message

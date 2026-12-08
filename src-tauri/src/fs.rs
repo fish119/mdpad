@@ -294,3 +294,25 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
 pub fn delete_to_trash(path: String) -> Result<(), String> {
     trash::delete(&path).map_err(|e| e.to_string())
 }
+
+// ---------------------------------------------------------------------------
+// 文件读取 / 保存
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn read_file(path: String) -> Result<String, String> {
+    let p = Path::new(&path);
+    if !p.is_file() {
+        return Err("文件不存在或无法访问".into());
+    }
+    fs::read_to_string(p).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn write_file(path: String, content: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(p, content).map_err(|e| e.to_string())
+}

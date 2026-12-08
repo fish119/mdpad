@@ -38,6 +38,8 @@ pub fn run() {
             fs::rename_entry,
             fs::move_entry,
             fs::delete_to_trash,
+            fs::read_file,
+            fs::write_file,
         ])
         .setup(|app| {
             let webview_dir = portable_data_dir()?.join("webview2");

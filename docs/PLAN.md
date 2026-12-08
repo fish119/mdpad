@@ -9,7 +9,7 @@
 - [x] **Step 3：多工作区与本地文件树（Rust + 左侧栏）**
   - Rust 实现多根目录配置持久化（`data/config.json`）、目录树读取、新建/重命名/移动文件及 `trash` 回收站删除。
   - 前端实现多工作区折叠树、右键菜单与内部拖拽移动文件。
-- [ ] **Step 4：Tiptap v3 所见即所得编辑器与大纲导航**
+- [x] **Step 4：Tiptap v3 所见即所得编辑器与大纲导航**
   - 集成 `@tiptap/react`、`@tiptap/starter-kit`、`@tiptap/markdown`、`@tiptap/extension-table`。
   - 打通点击文件加载、自动防抖保存、`Ctrl+S`、未保存提示以及右侧实时 TOC 大纲跳转。
 - [ ] **Step 5：攻克 Excel 表格双向复制粘贴（重点验收）**

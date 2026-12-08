@@ -18,3 +18,177 @@ input,
 textarea {
   font: inherit;
 }
+
+/* -------------------------------------------------------------------------- */
+/*                           Tiptap / ProseMirror 样式                          */
+/* -------------------------------------------------------------------------- */
+
+.mdp-editor {
+  outline: none;
+  min-height: calc(100vh - 38px);
+}
+
+.mdp-editor .ProseMirror {
+  outline: none;
+  min-height: calc(100vh - 38px);
+  padding: 2.5rem 3rem 4rem;
+  font-size: 16px;
+  line-height: 1.75;
+  color: #1e293b;
+  word-wrap: break-word;
+}
+
+.mdp-editor .ProseMirror p {
+  margin: 0.5rem 0;
+}
+
+/* 标题 */
+.mdp-editor .ProseMirror h1,
+.mdp-editor .ProseMirror h2,
+.mdp-editor .ProseMirror h3,
+.mdp-editor .ProseMirror h4 {
+  font-weight: 700;
+  line-height: 1.3;
+  margin: 1.8rem 0 0.8rem;
+  color: #0f172a;
+}
+.mdp-editor .ProseMirror h1 { font-size: 1.9rem; border-bottom: 2px solid #e2e8f0; padding-bottom: 0.4rem; }
+.mdp-editor .ProseMirror h2 { font-size: 1.5rem; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.3rem; }
+.mdp-editor .ProseMirror h3 { font-size: 1.25rem; }
+.mdp-editor .ProseMirror h4 { font-size: 1.1rem; color: #334155; }
+
+/* 引用 */
+.mdp-editor .ProseMirror blockquote {
+  border-left: 4px solid #34d399;
+  background: #f0fdf4;
+  padding: 0.6rem 1rem;
+  margin: 0.8rem 0;
+  color: #475569;
+  border-radius: 0 6px 6px 0;
+}
+.mdp-editor .ProseMirror blockquote p {
+  margin: 0.25rem 0;
+}
+
+/* 行内代码 */
+.mdp-editor .ProseMirror code {
+  background: #f1f5f9;
+  color: #db2777;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.9em;
+  font-family: 'Cascadia Code', 'Consolas', 'JetBrains Mono', Menlo, monospace;
+}
+
+/* 代码块 */
+.mdp-editor .ProseMirror pre {
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 1rem 1.2rem;
+  border-radius: 8px;
+  font-family: 'Cascadia Code', 'Consolas', 'JetBrains Mono', Menlo, monospace;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  overflow-x: auto;
+  margin: 1rem 0;
+}
+.mdp-editor .ProseMirror pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  border-radius: 0;
+  font-size: inherit;
+}
+
+/* 分割线 */
+.mdp-editor .ProseMirror hr {
+  border: none;
+  border-top: 1px solid #e2e8f0;
+  margin: 1.5rem 0;
+}
+
+/* 列表 —— Tailwind reset 会把 list-style 清空，这里必须显式恢复 */
+.mdp-editor .ProseMirror ul {
+  list-style: disc;
+  padding-left: 1.8rem;
+  margin: 0.5rem 0;
+}
+.mdp-editor .ProseMirror ol {
+  list-style: decimal;
+  padding-left: 1.8rem;
+  margin: 0.5rem 0;
+}
+.mdp-editor .ProseMirror li {
+  margin: 0.15rem 0;
+}
+
+/* 链接 */
+.mdp-editor .ProseMirror a {
+  color: #0ea5e9;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.mdp-editor .ProseMirror a:hover {
+  color: #0284c7;
+}
+
+/* 表格 —— 细网格边框 + 表头浅底 + 选中高亮 */
+.mdp-editor .ProseMirror table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  margin: 1rem 0;
+  overflow: hidden;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+}
+.mdp-editor .ProseMirror th,
+.mdp-editor .ProseMirror td {
+  border: 1px solid #cbd5e1;
+  padding: 0.45rem 0.7rem;
+  vertical-align: top;
+  min-width: 60px;
+}
+.mdp-editor .ProseMirror th {
+  background: #f1f5f9;
+  font-weight: 600;
+  color: #334155;
+  text-align: left;
+}
+/* 选中单元格高亮 */
+.mdp-editor .ProseMirror th.selectedCell,
+.mdp-editor .ProseMirror td.selectedCell {
+  background: #d1fae5 !important;
+  box-shadow: inset 0 0 0 2px #10b981;
+}
+
+/* 占位符 */
+.mdp-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: #94a3b8;
+  pointer-events: none;
+  height: 0;
+}
+
+/* 滚动条美化（Win + Chrome/Edge） */
+.mdp-editor .ProseMirror::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.mdp-editor .ProseMirror::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+.mdp-editor .ProseMirror::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* TOC 面板滚动条 */
+.toc-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.toc-scroll::-webkit-scrollbar-thumb {
+  background: #e2e8f0;
+  border-radius: 3px;
+}
