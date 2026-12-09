@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, MouseEvent } from 'react'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { listen } from '@tauri-apps/api/event'
 import type { ContextMenuState, NameDialogState, NodeKind, TreeNode, Workspace } from './types'
 import {
@@ -12,12 +13,14 @@ import {
   errMsg,
   getEditorContentWidthPercent,
   getEditorFontFamily,
+  getLastOpenFile,
   listWorkspaces,
   moveEntry,
   readFile,
   removeWorkspace,
   renameEntry,
   scanDir,
+  setLastOpenFile,
   takePendingOpenFile,
   writeFile,
 } from './api'
@@ -25,9 +28,14 @@ import { FileTree } from './components/FileTree'
 import { ContextMenu } from './components/ContextMenu'
 import { NameDialog } from './components/NameDialog'
 import { SettingsDialog } from './components/SettingsDialog'
-import { TiptapEditor, type TiptapEditorHandle } from './components/TiptapEditor'
+import type { TiptapEditorHandle } from './components/TiptapEditor'
 import { TocPanel, extractToc, type TocItem } from './components/TocPanel'
 import type { Editor } from '@tiptap/core'
+
+// 编辑器依赖最重，拆成独立 chunk；先显示三栏框架，再异步挂载编辑器。
+const TiptapEditor = lazy(() =>
+  import('./components/TiptapEditor').then((module) => ({ default: module.TiptapEditor })),
+)
 
 function isUnder(parent: string, child: string): boolean {
   const p = parent.toLowerCase()
@@ -178,6 +186,8 @@ export default function App() {
   const lastSelectedDirRef = useRef<string | null>(null)
   /** 编辑器是否已就绪；切换文件时先置 false，避免旧编辑器接收新请求 */
   const [editorReady, setEditorReady] = useState(false)
+  /** 首屏壳渲染后再挂载编辑器，避免 Tiptap 阻塞窗口显示 */
+  const [editorMounted, setEditorMounted] = useState(false)
   /** 外部文件打开请求（冷启动拉取、单实例事件、Ctrl+O 与拖拽统一排队） */
   const [openRequest, setOpenRequest] = useState<{ path: string; seq: number } | null>(null)
   const openSeqRef = useRef(0)
@@ -225,10 +235,19 @@ export default function App() {
       // 每次 update 再扫一次（兜底）
       setTocItems(extractToc(inst))
     })
-    // 冷启动文件可能早于编辑器就绪；热启动事件到达时也可能尚未完成挂载。
+    // 优先级：冷启动命令行 / 单实例热启动传参 > 上次打开的文件
     void takePendingOpenFile()
       .then((path) => {
-        if (path) queueOpenFile(path)
+        if (path) {
+          queueOpenFile(path)
+        } else {
+          // 没有外部传参 → 尝试恢复上次打开的文件
+          void getLastOpenFile()
+            .then((last) => {
+              if (last && isSupportedOpenPath(last)) queueOpenFile(last)
+            })
+            .catch(() => {})
+        }
       })
       .catch((e) => setError(errMsg(e)))
   }
@@ -246,7 +265,12 @@ export default function App() {
   // 初始化
   // ==========================================================================
   useEffect(() => {
+    // 窗口初始是 hidden 的（Rust 端 .visible(false)），
+    // 三栏框架提交后立刻 show，再异步加载编辑器 chunk。
+    void getCurrentWindow().show()
+    const frame = window.requestAnimationFrame(() => setEditorMounted(true))
     loadInitial()
+    return () => window.cancelAnimationFrame(frame)
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -260,11 +284,21 @@ export default function App() {
       setWorkspaces(ws)
       setEditorFontFamily(fontFamily)
       setContentWidthPercent(widthPct ?? 70)
-      const next: Record<string, TreeNode[]> = {}
-      for (const w of ws) {
-        next[w.path] = await scanDir(w.path)
+
+      // 所有工作区目录树并行扫描 —— 避免逐个扫描导致目录树"一片一片冒出"的布局跳动
+      if (ws.length > 0) {
+        const nextEntries = await Promise.all(
+          ws.map(async (w) => {
+            try {
+              return [w.path, await scanDir(w.path)] as const
+            } catch {
+              return [w.path, [] as TreeNode[]] as const
+            }
+          }),
+        )
+        const next: Record<string, TreeNode[]> = Object.fromEntries(nextEntries)
+        setTrees(next)
       }
-      setTrees(next)
       setExpanded(new Set())
     } catch (e) {
       setError(errMsg(e))
@@ -459,8 +493,9 @@ export default function App() {
       setCurrentPath(path)
       setCurrentMd(md)
       setLastSavedMd(md)
-      // 清空滚动状态
       setActiveHeadingId(null)
+      // 打开成功 → 持久化到 config，下次启动自动恢复
+      void setLastOpenFile(path).catch(() => {})
     } catch (e) {
       setError(errMsg(e))
     }
@@ -472,6 +507,8 @@ export default function App() {
     setCurrentMd('')
     setLastSavedMd('')
     setActiveHeadingId(null)
+    // 关闭文档 → 清除"上次打开"记录
+    void setLastOpenFile(null).catch(() => {})
     // 递增序号，强制编辑器 remount 清空内容（否则 key 不变时不会重建）
     setDraftSeq((s) => s + 1)
   }
@@ -934,15 +971,25 @@ export default function App() {
             className="mx-auto w-full bg-white min-h-[calc(100vh-38px)] shadow-sm"
             style={{ maxWidth: 'var(--editor-content-width)' }}
           >
-            <TiptapEditor
-              key={`${currentPath ?? `draft-${draftSeq}`}#${reloadKey}`}
-              ref={(inst) => {
-                editorRef.current = inst
-              }}
-              initialContent={currentMd}
-              onReady={onEditorReady}
-              onChange={onEditorChange}
-            />
+            {editorMounted ? (
+              <Suspense
+                fallback={
+                  <div className="px-8 py-6 text-xs text-slate-400" role="status">
+                    正在加载编辑器…
+                  </div>
+                }
+              >
+                <TiptapEditor
+                  key={`${currentPath ?? `draft-${draftSeq}`}#${reloadKey}`}
+                  ref={(inst) => {
+                    editorRef.current = inst
+                  }}
+                  initialContent={currentMd}
+                  onReady={onEditorReady}
+                  onChange={onEditorChange}
+                />
+              </Suspense>
+            ) : null}
           </div>
         </div>
       </main>

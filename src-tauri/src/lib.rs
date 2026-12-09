@@ -52,16 +52,21 @@ pub fn run() {
             fs::set_editor_font_family,
             fs::get_editor_content_width_percent,
             fs::set_editor_content_width_percent,
+            fs::get_last_open_file,
+            fs::set_last_open_file,
         ])
         .setup(|app| {
             external_file::queue_cold_start(app.handle());
             let webview_dir = portable_data_dir()?.join("webview2");
             std::fs::create_dir_all(&webview_dir)?;
 
-            // 文件变更监听：托管状态 + 按当前工作区启动递归监听
+            // 文件变更监听：托管状态；真正的 notify 注册放到后台线程，绝不阻塞首窗口显示
             app.manage(watcher::WatcherState::new());
-            let initial_workspaces = fs::list_workspaces().unwrap_or_default();
-            watcher::reconfigure_watcher(app.handle(), &initial_workspaces);
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let initial_workspaces = fs::list_workspaces().unwrap_or_default();
+                watcher::reconfigure_watcher(&handle, &initial_workspaces);
+            });
 
             let window_config = app
                 .config()
@@ -72,8 +77,10 @@ pub fn run() {
                 .cloned()
                 .expect("main window configuration is missing");
 
+            // 初始不可见 → 前端三栏首帧提交后调用 show()，避免抢先显示白纸。
             WebviewWindowBuilder::from_config(app, &window_config)?
                 .data_directory(webview_dir)
+                .visible(false)
                 .build()?;
 
             Ok(())

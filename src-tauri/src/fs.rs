@@ -17,6 +17,9 @@ struct AppConfig {
     editor_font_family: Option<String>,
     #[serde(default)]
     editor_content_width_percent: Option<u8>,
+    /// 上次关闭前打开的文件路径；冷启动无传参时自动恢复。
+    #[serde(default)]
+    last_open_file: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -127,26 +130,33 @@ pub fn remove_workspace(path: String, app: tauri::AppHandle) -> Result<Vec<Works
 // ---------------------------------------------------------------------------
 
 /// 枚举本机系统目录与当前用户目录中的字体族，去重后按名称排序。
+/// 结果用 OnceLock 缓存 —— 字体不会在运行时增减，首次枚举后后续调用零开销。
+static FONT_FAMILY_CACHE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
 #[tauri::command]
 pub fn list_system_fonts() -> Result<Vec<String>, String> {
-    let mut database = fontdb::Database::new();
-    database.load_system_fonts();
+    Ok(FONT_FAMILY_CACHE
+        .get_or_init(|| {
+            let mut database = fontdb::Database::new();
+            database.load_system_fonts();
 
-    let mut families = database
-        .faces()
-        .filter_map(|face| face.families.first())
-        .map(|(family, _)| family.trim())
-        .filter(|family| !family.is_empty())
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
+            let mut families = database
+                .faces()
+                .filter_map(|face| face.families.first())
+                .map(|(family, _)| family.trim())
+                .filter(|family| !family.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
 
-    families.sort_by(|a, b| {
-        a.to_lowercase()
-            .cmp(&b.to_lowercase())
-            .then_with(|| a.cmp(b))
-    });
-    families.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
-    Ok(families)
+            families.sort_by(|a, b| {
+                a.to_lowercase()
+                    .cmp(&b.to_lowercase())
+                    .then_with(|| a.cmp(b))
+            });
+            families.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
+            families
+        })
+        .clone())
 }
 
 #[tauri::command]
@@ -180,6 +190,22 @@ pub fn set_editor_content_width_percent(percent: u8) -> Result<u8, String> {
     config.editor_content_width_percent = Some(percent);
     save_config(&config)?;
     Ok(percent)
+}
+
+// ---------------------------------------------------------------------------
+// 上次打开的文件路径（启动自动恢复）
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn get_last_open_file() -> Result<Option<String>, String> {
+    Ok(load_config()?.last_open_file)
+}
+
+#[tauri::command]
+pub fn set_last_open_file(path: Option<String>) -> Result<(), String> {
+    let mut config = load_config()?;
+    config.last_open_file = path.filter(|p| !p.trim().is_empty());
+    save_config(&config)
 }
 
 // ---------------------------------------------------------------------------

@@ -17,6 +17,12 @@ const copyTo = copyIdx >= 0 ? args[copyIdx + 1] : null
 const skipCheck = args.includes('--skip-check')
 const withIcon = args.includes('--with-icon')
 
+// 项目本地二进制路径 —— 避开全局 npm 缓存损坏导致的 npx 失败
+const LOCAL = {
+  tsc: join(root, 'node_modules', '.bin', 'tsc.cmd'),
+  tauri: join(root, 'node_modules', '.bin', 'tauri.cmd'),
+}
+
 function step(label, command) {
   console.log(`\n==> ${label}`)
   const r = spawnSync(command, { cwd: root, stdio: 'inherit', shell: true })
@@ -27,12 +33,12 @@ function step(label, command) {
 }
 
 if (withIcon) {
-  step('重新生成应用图标 (tauri icon app-icon.svg)', 'npx tauri icon app-icon.svg')
+  step('重新生成应用图标 (tauri icon app-icon.svg)', `"${LOCAL.tauri}" icon app-icon.svg`)
 }
 if (!skipCheck) {
-  step('TypeScript 类型检查 (tsc --noEmit)', 'npx tsc --noEmit')
+  step('TypeScript 类型检查 (tsc --noEmit)', `"${LOCAL.tsc}" --noEmit`)
 }
-step('构建 Portable 便携版 (tauri build --no-bundle)', 'npx tauri build --no-bundle')
+step('构建 Portable 便携版 (tauri build --no-bundle)', `"${LOCAL.tauri}" build --no-bundle`)
 
 const exe = join(root, 'src-tauri', 'target', 'release', 'mdpad.exe')
 if (!existsSync(exe)) {

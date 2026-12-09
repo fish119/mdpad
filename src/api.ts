@@ -69,6 +69,14 @@ export function setEditorContentWidthPercent(percent: number): Promise<number> {
   return invoke('set_editor_content_width_percent', { percent })
 }
 
+export function getLastOpenFile(): Promise<string | null> {
+  return invoke('get_last_open_file')
+}
+
+export function setLastOpenFile(path: string | null): Promise<void> {
+  return invoke('set_last_open_file', { path })
+}
+
 export function errMsg(e: unknown): string {
   if (typeof e === 'string') return e
   if (e instanceof Error) return e.message
