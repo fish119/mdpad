@@ -3,6 +3,7 @@
 你正在协助开发 Windows 桌面端纯本地 Markdown 编辑器 **马克本 (MDPad)**。任何代码修改必须严格遵守以下铁律：
 
 ## 1. 便携化与“零 C 盘占用”硬性约束（最高优先级）
+
 - **绝对禁止**使用 Tauri 默认的 `app_data_dir()`、`app_local_data_dir()`、`app_config_dir()` 或任何指向 `C:\Users\...` / `%APPDATA%` / `%LOCALAPPDATA%` 的路径。
 - **便携数据目录**：所有运行时数据（`config.json`、WebView2 缓存等）必须统一存放在当前可执行文件同级的 `data/` 目录下（开发模式下可使用项目内的 `.dev-data/`，通过 `std::env::current_exe()` 获取路径并兼容）。
 - **WebView2 防写 C 盘配置**：
@@ -18,25 +19,36 @@
   - 逐项自查 `index.html`、全局 CSS、图标库与 `tauri.conf.json`：**禁止** Google Fonts、外部 CDN、远程脚本/样式、遥测/埋点请求（analytics、sentry 等）。
   - 所有字体、图标、样式、依赖一律本地打包；新增前端依赖前需确认其为纯本地运行时依赖，不得引入需要联网的 SDK / 资源。
 
-##  3. 技术栈锁定
+## 3. 技术栈锁定
+
 - **框架**：Tauri v2 (Rust 后端) + React + TypeScript + Vite + Tailwind CSS。
 - **编辑器内核**：Tiptap v3 官方套件（`@tiptap/react`、`@tiptap/starter-kit`、`@tiptap/markdown`、`@tiptap/extension-table`）。**禁止使用**已停止推荐的第三方旧包 `tiptap-markdown`。
 - **安全删除**：删除用户文件或文件夹时，Rust 后端**必须使用 `trash` crate** 移入 Windows 回收站，严禁直接使用 `std::fs::remove_file` / `remove_dir_all` 永久物理删除。
 
 ## 4. 架构职责边界
+
 - **Rust 后端负责**：便携数据目录计算、多工作区配置读写（`data/config.json`）、本地 `.md` 目录树扫描、文件读写、回收站删除、文件移动/重命名、文件变更监听（`notify`）。
 - **React 前端负责**：界面渲染、Tiptap 所见即所得编辑、防抖自动保存（500ms）、大纲（TOC）提取与跳转、Excel 表格剪贴板双向转换（`src/utils/tableClipboard.ts`）。
 
 ## 5. V1 克制原则（禁止擅自加戏）
+
 - **V1 严禁添加**：云同步、图床/图片自动转存、暗黑模式/自定义无边框标题栏、全局全文搜索、`Ctrl+P` 弹窗、PDF 导出。上述功能全部留待 V2。
 
 ## 6. 工作流规范
+
 - 每次开始新任务前先读取 `docs/PLAN.md` 确认当前步骤。
 - 严格按 Step 1 ~ Step 6 逐步推进，每完成一步即停下提示用户验收，不要一次性跨步生成大量未验证代码。
+
 ## 7. 里程碑“审批式”自动收尾规则
+
 - 每完成一个 Step 的开发后，必须先暂停并提示用户测试验收，**严禁在用户未验收前擅自 git commit**。
 - 当用户回复“通过”、“验收”或“收尾”时，你必须自动连续执行以下动作（只需等待用户点击终端运行审批）：
   1. 更新 `docs/PLAN.md`，将当前 Step 标记为 `[x]`。
   2. 执行 `git add -A` 与 `git commit -m "chore: complete Step X (<简述>)"`。
   3. 若当前仓库已配置 `origin` 远程仓库，顺便执行 `git push`。
   4. 完成后提示用户：“已完成存档，建议新开一个干净会话继续下一步”。
+
+## 7. 开发自检与构建节流规则（禁止擅自打包）
+- **日常开发迭代期间严禁擅自运行 `cargo tauri build`（或 `--no-bundle`）**：既耗时又产生冗余终端输出浪费上下文。
+- 每次完成代码修改后，只需运行快速静态检查：`npx tsc --noEmit`、`npm run build`（若改了前端，验证生产打包无误）以及 `cargo check`（若改了 Rust）。确认零报错后，直接提示用户在 `cargo tauri dev` 开发环境中测试验收。
+- **仅当用户明确要求**“打包”、“编译 exe”或“构建便携版”时，才执行 `cargo tauri build --no-bundle`。
