@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use tauri::{Manager, WebviewWindowBuilder};
 
+mod external_file;
 mod fs;
 mod watcher;
 
@@ -28,8 +29,13 @@ pub(crate) fn config_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // 必须最先注册：第二次启动需在其它插件与 setup 执行前完成转发。
+        .plugin(tauri_plugin_single_instance::init(
+            |app, args, cwd| external_file::handle_second_instance(app, args, cwd),
+        ))
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            external_file::take_pending_open_file,
             fs::list_workspaces,
             fs::add_workspace,
             fs::remove_workspace,
@@ -44,8 +50,11 @@ pub fn run() {
             fs::list_system_fonts,
             fs::get_editor_font_family,
             fs::set_editor_font_family,
+            fs::get_editor_content_width_percent,
+            fs::set_editor_content_width_percent,
         ])
         .setup(|app| {
+            external_file::queue_cold_start(app.handle());
             let webview_dir = portable_data_dir()?.join("webview2");
             std::fs::create_dir_all(&webview_dir)?;
 
@@ -65,7 +74,6 @@ pub fn run() {
 
             WebviewWindowBuilder::from_config(app, &window_config)?
                 .data_directory(webview_dir)
-                .disable_drag_drop_handler()
                 .build()?;
 
             Ok(())

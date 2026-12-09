@@ -45,6 +45,10 @@ export function writeFile(path: string, content: string): Promise<void> {
   return invoke('write_file', { path, content })
 }
 
+export function takePendingOpenFile(): Promise<string | null> {
+  return invoke('take_pending_open_file')
+}
+
 export function listSystemFonts(): Promise<string[]> {
   return invoke('list_system_fonts')
 }
@@ -55,6 +59,14 @@ export function getEditorFontFamily(): Promise<string | null> {
 
 export function setEditorFontFamily(fontFamily: string | null): Promise<string | null> {
   return invoke('set_editor_font_family', { fontFamily })
+}
+
+export function getEditorContentWidthPercent(): Promise<number | null> {
+  return invoke('get_editor_content_width_percent')
+}
+
+export function setEditorContentWidthPercent(percent: number): Promise<number> {
+  return invoke('set_editor_content_width_percent', { percent })
 }
 
 export function errMsg(e: unknown): string {

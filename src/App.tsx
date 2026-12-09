@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, MouseEvent } from 'react'
 import { open, save } from '@tauri-apps/plugin-dialog'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { listen } from '@tauri-apps/api/event'
 import type { ContextMenuState, NameDialogState, NodeKind, TreeNode, Workspace } from './types'
 import {
@@ -9,6 +10,7 @@ import {
   createFolder,
   deleteToTrash,
   errMsg,
+  getEditorContentWidthPercent,
   getEditorFontFamily,
   listWorkspaces,
   moveEntry,
@@ -16,6 +18,7 @@ import {
   removeWorkspace,
   renameEntry,
   scanDir,
+  takePendingOpenFile,
   writeFile,
 } from './api'
 import { FileTree } from './components/FileTree'
@@ -50,7 +53,81 @@ function dirOf(path: string | null): string | null {
   return idx >= 0 ? path.slice(0, idx) : null
 }
 
+const OPEN_EXTENSIONS = /\.(md|markdown|mdown|mkd|mkdn|txt|text)$/i
+
+function isSupportedOpenPath(path: string): boolean {
+  return OPEN_EXTENSIONS.test(path)
+}
+
 type SaveGuardAction = 'save' | 'discard' | 'cancel'
+
+const LS_LEFT = 'mdpad.leftWidth'
+const LS_RIGHT = 'mdpad.rightWidth'
+const DEFAULT_LEFT = 256
+const DEFAULT_RIGHT = 208
+const MIN_LEFT = 256
+const MIN_RIGHT = 208
+const MIN_MIDDLE = 240
+
+function readLS(key: string, fallback: number): number {
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw) {
+      const n = parseInt(raw, 10)
+      if (!Number.isNaN(n) && n > 0) return n
+    }
+  } catch {}
+  return fallback
+}
+
+/** 可拖拽的竖向分割条：mousedown → document mousemove/mouseup，清理彻底，支持夹逼最小值。 */
+function ResizeBar({
+  side,
+  width,
+  onChange,
+}: {
+  side: 'left' | 'right'
+  width: number
+  onChange: (next: number) => void
+}) {
+  function onMouseDown(e: React.MouseEvent) {
+    e.preventDefault()
+    const startX = e.clientX
+    const startWidth = width
+
+    function onMove(ev: globalThis.MouseEvent) {
+      const total = window.innerWidth
+      const delta = ev.clientX - startX
+      let next = side === 'left' ? startWidth + delta : startWidth - delta
+      if (side === 'left') {
+        next = Math.max(MIN_LEFT, Math.min(total - MIN_RIGHT - MIN_MIDDLE, next))
+      } else {
+        next = Math.max(MIN_RIGHT, Math.min(total - MIN_LEFT - MIN_MIDDLE, next))
+      }
+      onChange(next)
+    }
+    function onUp() {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+  }
+
+  return (
+    <div
+      onMouseDown={onMouseDown}
+      className="group relative w-1 shrink-0 cursor-col-resize bg-transparent"
+      title="拖动调整宽度"
+    >
+      <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-slate-200 transition-colors group-hover:bg-sky-400" />
+    </div>
+  )
+}
 
 type SaveGuardState = {
   visible: boolean
@@ -91,8 +168,34 @@ export default function App() {
   /** 编辑器正文字体；null 表示使用系统默认字体 */
   const [editorFontFamily, setEditorFontFamily] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  /** 左栏宽度（px），localStorage 持久化 */
+  const [leftWidth, setLeftWidth] = useState(() => readLS(LS_LEFT, DEFAULT_LEFT))
+  /** 右栏宽度（px），localStorage 持久化 */
+  const [rightWidth, setRightWidth] = useState(() => readLS(LS_RIGHT, DEFAULT_RIGHT))
+  /** 正文区域占中间栏的百分比，默认 70 */
+  const [contentWidthPercent, setContentWidthPercent] = useState<number>(70)
   /** 最近选中的工作区目录（另存为时默认定位） */
   const lastSelectedDirRef = useRef<string | null>(null)
+  /** 编辑器是否已就绪；切换文件时先置 false，避免旧编辑器接收新请求 */
+  const [editorReady, setEditorReady] = useState(false)
+  /** 外部文件打开请求（冷启动拉取、单实例事件、Ctrl+O 与拖拽统一排队） */
+  const [openRequest, setOpenRequest] = useState<{ path: string; seq: number } | null>(null)
+  const openSeqRef = useRef(0)
+  const openFileRef = useRef<(path: string) => Promise<void>>(async () => {})
+
+  function queueOpenFile(path: string) {
+    if (!isSupportedOpenPath(path)) return
+    openSeqRef.current += 1
+    setOpenRequest({ path, seq: openSeqRef.current })
+  }
+
+  // 持久化栏宽到 localStorage（仅在用户改动时触发）
+  useEffect(() => {
+    localStorage.setItem(LS_LEFT, String(leftWidth))
+  }, [leftWidth])
+  useEffect(() => {
+    localStorage.setItem(LS_RIGHT, String(rightWidth))
+  }, [rightWidth])
 
   // ---------------- 编辑器 ref ----------------
   const editorRef = useRef<TiptapEditorHandle | null>(null)
@@ -116,11 +219,18 @@ export default function App() {
 
   // editor 实例就绪时立刻扫一次 + 订阅 update
   function onEditorReady(inst: Editor) {
+    setEditorReady(true)
     setTocItems(extractToc(inst))
     inst.on('update', () => {
       // 每次 update 再扫一次（兜底）
       setTocItems(extractToc(inst))
     })
+    // 冷启动文件可能早于编辑器就绪；热启动事件到达时也可能尚未完成挂载。
+    void takePendingOpenFile()
+      .then((path) => {
+        if (path) queueOpenFile(path)
+      })
+      .catch((e) => setError(errMsg(e)))
   }
 
   // 每次 onChange 都扫 —— 最可靠的信号
@@ -142,9 +252,14 @@ export default function App() {
 
   async function loadInitial() {
     try {
-      const [ws, fontFamily] = await Promise.all([listWorkspaces(), getEditorFontFamily()])
+      const [ws, fontFamily, widthPct] = await Promise.all([
+        listWorkspaces(),
+        getEditorFontFamily(),
+        getEditorContentWidthPercent(),
+      ])
       setWorkspaces(ws)
       setEditorFontFamily(fontFamily)
+      setContentWidthPercent(widthPct ?? 70)
       const next: Record<string, TreeNode[]> = {}
       for (const w of ws) {
         next[w.path] = await scanDir(w.path)
@@ -310,7 +425,12 @@ export default function App() {
   // 文档切换 / 打开 / 关闭
   // ==========================================================================
   async function openFile(path: string) {
+    if (samePath(currentPathRef.current ?? '', path)) return
     lastSelectedDirRef.current = dirOf(path)
+    if (debounceTimerRef.current) {
+      window.clearTimeout(debounceTimerRef.current)
+      debounceTimerRef.current = null
+    }
     // 如果当前有 dirty，需要先弹保护
     if (dirty) {
       await new Promise<SaveGuardAction>((resolve) => {
@@ -329,9 +449,13 @@ export default function App() {
     openFileAfterGuard(path)
   }
 
+  openFileRef.current = openFile
+
   async function openFileAfterGuard(path: string) {
     try {
       const md = await readFile(path)
+      if (samePath(currentPathRef.current ?? '', path)) return
+      setEditorReady(false)
       setCurrentPath(path)
       setCurrentMd(md)
       setLastSavedMd(md)
@@ -343,6 +467,7 @@ export default function App() {
   }
 
   function closeDocument() {
+    setEditorReady(false)
     setCurrentPath(null)
     setCurrentMd('')
     setLastSavedMd('')
@@ -354,6 +479,37 @@ export default function App() {
   // ==========================================================================
   // 新建草稿
   // ==========================================================================
+  async function handleAddCurrentDir() {
+    const dir = dirOf(currentPath)
+    if (!dir) return
+    try {
+      const ws = await addWorkspace(dir)
+      const tree = await scanDir(dir)
+      setWorkspaces(ws)
+      setTrees((prev) => ({ ...prev, [dir]: tree }))
+      setExpanded((prev) => new Set(prev).add(dir))
+    } catch (e) {
+      setError(errMsg(e))
+    }
+  }
+
+  async function handleOpenFileDialog() {
+    try {
+      const path = await open({
+        multiple: false,
+        title: '打开 Markdown 或文本文件',
+        filters: [
+          { name: 'Markdown', extensions: ['md', 'markdown', 'mdown', 'mkd', 'mkdn'] },
+          { name: '文本文件', extensions: ['txt', 'text'] },
+          { name: '所有文件', extensions: ['*'] },
+        ],
+      })
+      if (typeof path === 'string' && isSupportedOpenPath(path)) queueOpenFile(path)
+    } catch (e) {
+      setError(errMsg(e))
+    }
+  }
+
   async function handleNewDraft() {
     if (dirty) {
       const action = await new Promise<SaveGuardAction>((resolve) => {
@@ -376,8 +532,12 @@ export default function App() {
       return saveAsNewDraft()
     }
     try {
-      await writeFile(currentPath, currentMd)
-      setLastSavedMd(currentMd)
+      const path = currentPath
+      const md = currentMd
+      await writeFile(path, md)
+      if (samePath(currentPathRef.current ?? '', path) && currentMdRef.current === md) {
+        setLastSavedMd(md)
+      }
     } catch (e) {
       setError(errMsg(e))
     }
@@ -420,6 +580,7 @@ export default function App() {
   // ==========================================================================
   /** 把磁盘最新内容载入编辑器（强制 remount），并同步已保存快照。 */
   function applyExternalReload(newMd: string) {
+    setEditorReady(false)
     setCurrentMd(newMd)
     setLastSavedMd(newMd)
     setReloadKey((k) => k + 1)
@@ -452,6 +613,8 @@ export default function App() {
     let treeTimer: number | null = null
     let unlistenTree: (() => void) | null = null
     let unlistenFile: (() => void) | null = null
+    let unlistenOpen: (() => void) | null = null
+    let unlistenDrop: (() => void) | null = null
     let cancelled = false
 
     void (async () => {
@@ -462,9 +625,26 @@ export default function App() {
           void refreshAll(workspacesRef.current)
         }, 250)
       })
+      if (cancelled) {
+        unlistenTree?.()
+        return
+      }
       unlistenFile = await listen<string>('fs://file-changed', (e) => {
         if (cancelled) return
         void handleExternalFileChange(e.payload)
+      })
+      if (cancelled) return
+      unlistenOpen = await listen<string>('open-external-file', (e) => {
+        if (!cancelled) queueOpenFile(e.payload)
+      })
+      if (cancelled) {
+        unlistenOpen?.()
+        return
+      }
+      unlistenDrop = await getCurrentWebview().onDragDropEvent((event) => {
+        if (cancelled || event.payload.type !== 'drop') return
+        const path = event.payload.paths.find(isSupportedOpenPath)
+        if (path) queueOpenFile(path)
       })
     })()
 
@@ -473,9 +653,18 @@ export default function App() {
       if (treeTimer) window.clearTimeout(treeTimer)
       unlistenTree?.()
       unlistenFile?.()
+      unlistenOpen?.()
+      unlistenDrop?.()
     }
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // 编辑器就绪后执行统一打开请求，确保切换文档不会操作已销毁的编辑器。
+  useEffect(() => {
+    if (!editorReady || !openRequest) return
+    setOpenRequest(null)
+    void openFileRef.current(openRequest.path)
+  }, [editorReady, openRequest])
 
   // ==========================================================================
   // 防抖自动保存
@@ -488,16 +677,19 @@ export default function App() {
         window.clearTimeout(debounceTimerRef.current)
       }
       debounceTimerRef.current = window.setTimeout(() => {
-        if (md !== lastSavedMd) {
-          void writeFile(currentPath!, md)
+        if (md !== lastSavedMdRef.current) {
+          const path = currentPath
+          void writeFile(path, md)
             .then(() => {
-              setLastSavedMd(md)
+              if (samePath(currentPathRef.current ?? '', path) && currentMdRef.current === md) {
+                setLastSavedMd(md)
+              }
             })
             .catch((e) => setError(errMsg(e)))
         }
       }, 500)
     },
-    [currentPath, lastSavedMd],
+    [currentPath],
   )
 
   // 每次 currentMd 变化触发防抖
@@ -520,6 +712,12 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         void handleNewDraft()
+        return
+      }
+      // Ctrl/Cmd + O：系统打开文件框
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault()
+        void handleOpenFileDialog()
         return
       }
       // Ctrl/Cmd + S：立即保存
@@ -607,6 +805,8 @@ export default function App() {
   // ==========================================================================
   const displayName = fileNameOf(currentPath)
   const fullPath = currentPath ?? ''
+  const currentFileOutsideWorkspace =
+    currentPath !== null && !workspaces.some((ws) => isUnder(ws.path, currentPath))
   const editorFontStack = editorFontFamily
     ? `"${editorFontFamily.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}", 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif`
     : `'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif`
@@ -614,10 +814,16 @@ export default function App() {
   return (
     <div
       className="flex h-screen w-screen overflow-hidden bg-white text-slate-800"
-      style={{ '--editor-font-family': editorFontStack } as CSSProperties}
+      style={{
+        '--editor-font-family': editorFontStack,
+        '--editor-content-width': `${contentWidthPercent}%`,
+      } as CSSProperties}
     >
       {/* ===================== 左侧：目录树 ===================== */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50">
+      <aside
+        className="flex shrink-0 flex-col bg-slate-50"
+        style={{ width: leftWidth }}
+      >
         <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2">
           <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
             工作区
@@ -662,6 +868,8 @@ export default function App() {
         ) : null}
       </aside>
 
+      <ResizeBar side="left" width={leftWidth} onChange={setLeftWidth} />
+
       {/* ===================== 中间：编辑画布 ===================== */}
       <main className="flex min-w-0 flex-1 flex-col bg-stone-50">
         {/* 极简状态条 */}
@@ -680,9 +888,18 @@ export default function App() {
           ) : (
             <span className="text-slate-400">· 草稿（内存中，Ctrl+S 另存为落盘）</span>
           )}
-          <span className="ml-auto text-[11px] text-slate-400">
-            Ctrl+S 保存 · Ctrl+N 新建
+          <span className="ml-auto shrink-0 text-[11px] text-slate-400">
+            Ctrl+O 打开 · Ctrl+S 保存 · Ctrl+N 新建
           </span>
+          {currentFileOutsideWorkspace ? (
+            <button
+              onClick={() => void handleAddCurrentDir()}
+              className="shrink-0 rounded border border-emerald-200 px-1.5 py-0.5 text-[11px] text-emerald-700 hover:bg-emerald-50"
+              title={`将 ${dirOf(currentPath)} 加入工作区`}
+            >
+              + 将所在目录加入工作区
+            </button>
+          ) : null}
           <button
             onClick={() => {
               if (dirty) {
@@ -713,7 +930,10 @@ export default function App() {
           始终渲染 TiptapEditor —— 空内容就是空草稿纸，支持 Ctrl+N / 关闭后直接开始输入
         */}
         <div className="flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-3xl bg-white min-h-[calc(100vh-38px)] shadow-sm">
+          <div
+            className="mx-auto w-full bg-white min-h-[calc(100vh-38px)] shadow-sm"
+            style={{ maxWidth: 'var(--editor-content-width)' }}
+          >
             <TiptapEditor
               key={`${currentPath ?? `draft-${draftSeq}`}#${reloadKey}`}
               ref={(inst) => {
@@ -727,8 +947,13 @@ export default function App() {
         </div>
       </main>
 
+      <ResizeBar side="right" width={rightWidth} onChange={setRightWidth} />
+
       {/* ===================== 右侧：TOC ===================== */}
-      <aside className="flex w-52 shrink-0 flex-col border-l border-slate-200 bg-white">
+      <aside
+        className="flex shrink-0 flex-col bg-white"
+        style={{ width: rightWidth }}
+      >
         <div className="border-b border-slate-200 px-3 py-2">
           <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
             大纲
@@ -748,7 +973,9 @@ export default function App() {
         <SettingsDialog
           currentFamily={editorFontFamily}
           fontStack={editorFontStack}
+          currentContentWidth={contentWidthPercent}
           onChange={setEditorFontFamily}
+          onWidthChange={setContentWidthPercent}
           onClose={() => setSettingsOpen(false)}
         />
       ) : null}

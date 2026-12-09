@@ -15,6 +15,8 @@ struct AppConfig {
     workspaces: Vec<Workspace>,
     #[serde(default)]
     editor_font_family: Option<String>,
+    #[serde(default)]
+    editor_content_width_percent: Option<u8>,
 }
 
 #[derive(Serialize, Clone)]
@@ -161,6 +163,23 @@ pub fn set_editor_font_family(font_family: Option<String>) -> Result<Option<Stri
     config.editor_font_family = font_family.clone();
     save_config(&config)?;
     Ok(font_family)
+}
+
+const CONTENT_WIDTH_MIN: u8 = 50;
+const CONTENT_WIDTH_MAX: u8 = 100;
+
+#[tauri::command]
+pub fn get_editor_content_width_percent() -> Result<Option<u8>, String> {
+    Ok(load_config()?.editor_content_width_percent)
+}
+
+#[tauri::command]
+pub fn set_editor_content_width_percent(percent: u8) -> Result<u8, String> {
+    let percent = percent.clamp(CONTENT_WIDTH_MIN, CONTENT_WIDTH_MAX);
+    let mut config = load_config()?;
+    config.editor_content_width_percent = Some(percent);
+    save_config(&config)?;
+    Ok(percent)
 }
 
 // ---------------------------------------------------------------------------

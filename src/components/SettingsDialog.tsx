@@ -1,25 +1,39 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { errMsg, listSystemFonts, setEditorFontFamily } from '../api'
+import {
+  errMsg,
+  listSystemFonts,
+  setEditorContentWidthPercent,
+  setEditorFontFamily,
+} from '../api'
+
+const CONTENT_WIDTH_MIN = 50
+const CONTENT_WIDTH_MAX = 100
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
 
 export function SettingsDialog({
   currentFamily,
   fontStack,
+  currentContentWidth,
   onChange,
+  onWidthChange,
   onClose,
 }: {
   currentFamily: string | null
   fontStack: string
+  currentContentWidth: number
   onChange: (family: string | null) => void
+  onWidthChange: (percent: number) => void
   onClose: () => void
 }) {
   const [fonts, setFonts] = useState<string[]>([])
   const [query, setQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle')
-  const [saveError, setSaveError] = useState<string | null>(null)
+  const [fontSaveStatus, setFontSaveStatus] = useState<SaveStatus>('idle')
+  const [fontSaveError, setFontSaveError] = useState<string | null>(null)
+  const [widthLocal, setWidthLocal] = useState(currentContentWidth)
+  const [widthDebounce, setWidthDebounce] = useState<number | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const currentFamilyRef = useRef(currentFamily)
   const revisionRef = useRef(0)
@@ -73,30 +87,42 @@ export function SettingsDialog({
     const revision = ++revisionRef.current
     currentFamilyRef.current = family
     onChange(family)
-    setSaveStatus('saving')
-    setSaveError(null)
+    setFontSaveStatus('saving')
+    setFontSaveError(null)
 
     saveQueueRef.current = saveQueueRef.current
       .catch(() => undefined)
       .then(() => setEditorFontFamily(family))
       .then(() => {
-        if (revision === revisionRef.current) setSaveStatus('saved')
+        if (revision === revisionRef.current) setFontSaveStatus('saved')
       })
       .catch((error) => {
         if (revision !== revisionRef.current) return
         currentFamilyRef.current = previous
         onChange(previous)
-        setSaveStatus('error')
-        setSaveError(errMsg(error))
+        setFontSaveStatus('error')
+        setFontSaveError(errMsg(error))
       })
   }
 
+  // 正文宽度 debounce 保存：UI 实时响应，300ms 防抖写盘
+  useEffect(() => {
+    if (widthDebounce !== null) window.clearTimeout(widthDebounce)
+    const id = window.setTimeout(() => {
+      onWidthChange(widthLocal)
+      void setEditorContentWidthPercent(widthLocal)
+    }, 300)
+    setWidthDebounce(id)
+    return () => window.clearTimeout(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [widthLocal])
+
   const saveHint =
-    saveStatus === 'saving'
+    fontSaveStatus === 'saving'
       ? '正在保存…'
-      : saveStatus === 'saved'
+      : fontSaveStatus === 'saved'
         ? '已自动保存'
-        : saveStatus === 'error'
+        : fontSaveStatus === 'error'
           ? '保存失败'
           : '选择后自动保存'
 
@@ -143,18 +169,52 @@ export function SettingsDialog({
           中文“双引号”与‘单引号’清晰度测试 / Markdown 123
         </div>
 
+        <div className="mb-4 rounded border border-slate-200 px-3 py-2">
+          <div className="mb-2 flex items-center justify-between">
+            <label className="text-xs font-medium text-slate-600" htmlFor="width-slider">
+              正文章节宽度
+            </label>
+            <span className="text-xs text-slate-500">{widthLocal}%</span>
+          </div>
+          <input
+            id="width-slider"
+            type="range"
+            min={CONTENT_WIDTH_MIN}
+            max={CONTENT_WIDTH_MAX}
+            step={1}
+            value={widthLocal}
+            onChange={(e) => setWidthLocal(parseInt(e.target.value, 10))}
+            className="w-full accent-emerald-500"
+          />
+          <div className="mt-1 flex justify-between text-[10px] text-slate-400">
+            <span>窄</span>
+            <span>宽</span>
+          </div>
+        </div>
+
         <div className="mb-2 flex items-center justify-between text-[11px]">
-          <span className={saveStatus === 'error' ? 'text-red-600' : 'text-slate-400'}>
+          <span className={fontSaveStatus === 'error' ? 'text-red-600' : 'text-slate-400'}>
             {saveHint}
           </span>
-          <button
-            className="rounded px-2 py-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
-            onClick={() => chooseFont(null)}
-          >
-            恢复默认
-          </button>
+          <div className="flex gap-1">
+            <button
+              className="rounded px-2 py-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+              onClick={() => {
+                setWidthLocal(70)
+                setEditorContentWidthPercent(70).catch(() => {})
+              }}
+            >
+              重置宽度
+            </button>
+            <button
+              className="rounded px-2 py-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+              onClick={() => chooseFont(null)}
+            >
+              重置字体
+            </button>
+          </div>
         </div>
-        {saveError ? <p className="mb-2 text-xs text-red-600">{saveError}</p> : null}
+        {fontSaveError ? <p className="mb-2 text-xs text-red-600">{fontSaveError}</p> : null}
 
         <div className="h-56 overflow-y-auto rounded border border-slate-200">
           {loading ? (
