@@ -16,6 +16,6 @@
   - 独立实现 `src/utils/tableClipboard.ts`，并编写 Vitest 单元测试覆盖空单元格、空格、无表头表格等规整场景。
   - 接入编辑器 `paste` / `copy` 拦截及“复制为 Excel”悬浮按钮。
   - **验收标准**：打开本地 Excel 实测双向复制粘贴，格式规整、无多列粘成一列的问题。
-- [ ] **Step 6：文件外部变更监听与 Portable 便携版构建**
+- [x] **Step 6：文件外部变更监听与 Portable 便携版构建**
   - Rust 增加 `notify` 监听，避免外部工具修改文件后未同步；微调界面留白、字体与表格样式。
   - 执行 `cargo tauri build --no-bundle` 输出便携版 `mdpad.exe`，拷贝到独立测试目录实测零 C 盘占用。

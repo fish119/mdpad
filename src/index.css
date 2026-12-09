@@ -198,3 +198,25 @@ textarea {
   background: #e2e8f0;
   border-radius: 3px;
 }
+
+/* -------------------------------------------------------------------------- */
+/*                       全局细滚动条（三栏观感统一）                            */
+/* -------------------------------------------------------------------------- */
+/* WebView2 基于 Chromium，::-webkit-scrollbar 生效；编辑器/TOC 的更具体规则会覆盖此处 */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+  background-clip: content-box;
+}

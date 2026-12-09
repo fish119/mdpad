@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "typecheck": "tsc --noEmit",
+    "build:portable": "node scripts/build-portable.mjs",
     "lint": "oxlint",
     "test": "vitest run",
     "preview": "vite preview"

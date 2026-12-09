@@ -86,7 +86,7 @@ pub fn list_workspaces() -> Result<Vec<Workspace>, String> {
 }
 
 #[tauri::command]
-pub fn add_workspace(path: String) -> Result<Vec<Workspace>, String> {
+pub fn add_workspace(path: String, app: tauri::AppHandle) -> Result<Vec<Workspace>, String> {
     let path = normalize_path(&path);
     if path.is_empty() {
         return Err("未选择文件夹".into());
@@ -103,14 +103,18 @@ pub fn add_workspace(path: String) -> Result<Vec<Workspace>, String> {
         config.workspaces.push(Workspace { path, name });
         save_config(&config)?;
     }
+    // 工作区列表变化 → 重建文件监听
+    crate::watcher::reconfigure_watcher(&app, &config.workspaces);
     Ok(config.workspaces)
 }
 
 #[tauri::command]
-pub fn remove_workspace(path: String) -> Result<Vec<Workspace>, String> {
+pub fn remove_workspace(path: String, app: tauri::AppHandle) -> Result<Vec<Workspace>, String> {
     let mut config = load_config()?;
     config.workspaces.retain(|w| !paths_equal(&w.path, &path));
     save_config(&config)?;
+    // 工作区列表变化 → 重建文件监听
+    crate::watcher::reconfigure_watcher(&app, &config.workspaces);
     Ok(config.workspaces)
 }
 
@@ -309,7 +313,13 @@ pub fn read_file(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn write_file(path: String, content: String) -> Result<(), String> {
+pub fn write_file(
+    path: String,
+    content: String,
+    state: tauri::State<'_, crate::watcher::WatcherState>,
+) -> Result<(), String> {
+    // 先记录本次写盘，notify 即便立即触发 Modify 也会被命中抑制，杜绝回环重载
+    crate::watcher::note_self_write(&state, &path);
     let p = Path::new(&path);
     if let Some(parent) = p.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;

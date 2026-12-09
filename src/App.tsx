@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { open, save } from '@tauri-apps/plugin-dialog'
+import { listen } from '@tauri-apps/api/event'
 import type { ContextMenuState, NameDialogState, NodeKind, TreeNode, Workspace } from './types'
 import {
   addWorkspace,
@@ -27,6 +28,11 @@ function isUnder(parent: string, child: string): boolean {
   const p = parent.toLowerCase()
   const c = child.toLowerCase()
   return c === p || c.startsWith(`${p}\\`) || c.startsWith(`${p}/`)
+}
+
+/** Windows 路径不区分大小写，统一小写比较。 */
+function samePath(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase()
 }
 
 /** 从文件路径或标题里提取纯文件名（含扩展名）。 */
@@ -74,11 +80,29 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   /** dirty 保护弹窗 */
   const [guard, setGuard] = useState<SaveGuardState>(null)
+  /** 当前文件被外部程序修改时的提示弹窗 */
+  const [externalPrompt, setExternalPrompt] = useState<{ path: string; newMd: string } | null>(
+    null,
+  )
+  /** 外部重载序号：递增以强制编辑器 remount，载入磁盘最新内容 */
+  const [reloadKey, setReloadKey] = useState(0)
   /** 最近选中的工作区目录（另存为时默认定位） */
   const lastSelectedDirRef = useRef<string | null>(null)
 
   // ---------------- 编辑器 ref ----------------
   const editorRef = useRef<TiptapEditorHandle | null>(null)
+
+  // 监听回调只在挂载时订阅一次，用 ref 读取最新状态，避免闭包陈旧
+  const workspacesRef = useRef<Workspace[]>(workspaces)
+  workspacesRef.current = workspaces
+  const currentPathRef = useRef<string | null>(currentPath)
+  currentPathRef.current = currentPath
+  const currentMdRef = useRef(currentMd)
+  currentMdRef.current = currentMd
+  const lastSavedMdRef = useRef(lastSavedMd)
+  lastSavedMdRef.current = lastSavedMd
+  const externalPromptRef = useRef(externalPrompt)
+  externalPromptRef.current = externalPrompt
 
   // ---------------- TOC ----------------
   // 不再维护 editor state —— 直接从 ref 拿，彻底绕开闭包/订阅时机问题
@@ -386,6 +410,68 @@ export default function App() {
   }
 
   // ==========================================================================
+  // 外部文件变更：目录树刷新 / 当前文件安全重载
+  // ==========================================================================
+  /** 把磁盘最新内容载入编辑器（强制 remount），并同步已保存快照。 */
+  function applyExternalReload(newMd: string) {
+    setCurrentMd(newMd)
+    setLastSavedMd(newMd)
+    setReloadKey((k) => k + 1)
+  }
+
+  /** 处理 fs://file-changed：仅当变更的是当前打开文件时才介入。 */
+  async function handleExternalFileChange(changedPath: string) {
+    const cur = currentPathRef.current
+    if (!cur) return
+    if (!samePath(cur, changedPath)) return
+    // 已有提示弹窗待处理时，不再重复弹
+    if (externalPromptRef.current) return
+    try {
+      const newMd = await readFile(changedPath)
+      const curMd = currentMdRef.current
+      if (newMd === curMd) return // 内容已一致，无需动作
+      const dirty = curMd !== lastSavedMdRef.current
+      if (dirty) {
+        setExternalPrompt({ path: changedPath, newMd })
+      } else {
+        applyExternalReload(newMd)
+      }
+    } catch {
+      // 文件可能已被删除/占用，忽略
+    }
+  }
+
+  // 挂载时订阅 Rust 端 emit 的文件事件（只订阅一次）
+  useEffect(() => {
+    let treeTimer: number | null = null
+    let unlistenTree: (() => void) | null = null
+    let unlistenFile: (() => void) | null = null
+    let cancelled = false
+
+    void (async () => {
+      unlistenTree = await listen('fs://tree-changed', () => {
+        // 250ms 防抖：外部批量操作（git checkout 等）只触发一次刷新
+        if (treeTimer) window.clearTimeout(treeTimer)
+        treeTimer = window.setTimeout(() => {
+          void refreshAll(workspacesRef.current)
+        }, 250)
+      })
+      unlistenFile = await listen<string>('fs://file-changed', (e) => {
+        if (cancelled) return
+        void handleExternalFileChange(e.payload)
+      })
+    })()
+
+    return () => {
+      cancelled = true
+      if (treeTimer) window.clearTimeout(treeTimer)
+      unlistenTree?.()
+      unlistenFile?.()
+    }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // ==========================================================================
   // 防抖自动保存
   // ==========================================================================
   const scheduleDebouncedSave = useCallback(
@@ -519,7 +605,7 @@ export default function App() {
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-white text-slate-800">
       {/* ===================== 左侧：目录树 ===================== */}
-      <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-slate-50">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50">
         <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2">
           <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
             工作区
@@ -605,7 +691,7 @@ export default function App() {
         <div className="flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-3xl bg-white min-h-[calc(100vh-38px)] shadow-sm">
             <TiptapEditor
-              key={currentPath ?? `draft-${draftSeq}`}
+              key={`${currentPath ?? `draft-${draftSeq}`}#${reloadKey}`}
               ref={(inst) => {
                 editorRef.current = inst
               }}
@@ -673,6 +759,37 @@ export default function App() {
                 }}
               >
                 保存
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ===================== 外部变更提示弹窗 ===================== */}
+      {externalPrompt ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="w-[380px] rounded-lg bg-white p-5 shadow-2xl">
+            <h3 className="mb-2 text-sm font-semibold text-slate-800">文件已被外部修改</h3>
+            <p className="mb-5 text-xs text-slate-500">
+              「{fileNameOf(externalPrompt.path)}」已被其它程序修改，是否重新加载？
+              <br />
+              重新加载将覆盖当前未保存的更改。
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                onClick={() => setExternalPrompt(null)}
+              >
+                保留本地更改
+              </button>
+              <button
+                className="rounded bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-600"
+                onClick={() => {
+                  applyExternalReload(externalPrompt.newMd)
+                  setExternalPrompt(null)
+                }}
+              >
+                重新加载
               </button>
             </div>
           </div>

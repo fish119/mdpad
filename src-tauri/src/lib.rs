@@ -1,7 +1,8 @@
 use std::path::PathBuf;
-use tauri::WebviewWindowBuilder;
+use tauri::{Manager, WebviewWindowBuilder};
 
 mod fs;
+mod watcher;
 
 pub(crate) fn portable_data_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let exe_path = std::env::current_exe()?;
@@ -44,6 +45,11 @@ pub fn run() {
         .setup(|app| {
             let webview_dir = portable_data_dir()?.join("webview2");
             std::fs::create_dir_all(&webview_dir)?;
+
+            // 文件变更监听：托管状态 + 按当前工作区启动递归监听
+            app.manage(watcher::WatcherState::new());
+            let initial_workspaces = fs::list_workspaces().unwrap_or_default();
+            watcher::reconfigure_watcher(app.handle(), &initial_workspaces);
 
             let window_config = app
                 .config()
