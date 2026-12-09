@@ -133,11 +133,17 @@ textarea {
 }
 
 /* 表格 —— 细网格边框 + 表头浅底 + 选中高亮 */
+/* .tableWrapper 由 @tiptap/extension-table 的 TableView 包裹每个表格生成，
+   用于让超宽表格在内部横向滚动而不撑破页面，普通表格则完整贴合画布。 */
+.mdp-editor .ProseMirror .tableWrapper {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 1rem 0;
+}
 .mdp-editor .ProseMirror table {
   border-collapse: collapse;
   table-layout: fixed;
   width: 100%;
-  margin: 1rem 0;
   overflow: hidden;
   border-radius: 6px;
   border: 1px solid #cbd5e1;

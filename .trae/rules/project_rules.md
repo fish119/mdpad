@@ -10,22 +10,30 @@
   - 在 Rust `setup` 钩子中通过 `WebviewWindowBuilder::from_config` 或 `WebviewWindowBuilder::new` 手动建窗，并**强制调用 `.data_directory(portable_webview_dir)`** 将 `EBWebView` 目录重定向到 `<exe_dir>/data/webview2` ``, ``。
 - **打包方式**：默认按 Portable 绿色便携版运行，使用 `cargo tauri build --no-bundle` 构建独立 `.exe`，暂不生成安装包。
 
-## 2. 技术栈锁定
+## 2. 极致轻量与零联网（同样是最高优先级）
+
+- 运行效率：不能低于 Sublime Text。
+- 资源占用：不能高于 Sublime Text。
+- **完全本地零联网**：除未来可能扩展的自动更新外，必须 100% 离线运行，严禁任何外网请求，断网下功能零影响。
+  - 逐项自查 `index.html`、全局 CSS、图标库与 `tauri.conf.json`：**禁止** Google Fonts、外部 CDN、远程脚本/样式、遥测/埋点请求（analytics、sentry 等）。
+  - 所有字体、图标、样式、依赖一律本地打包；新增前端依赖前需确认其为纯本地运行时依赖，不得引入需要联网的 SDK / 资源。
+
+##  3. 技术栈锁定
 - **框架**：Tauri v2 (Rust 后端) + React + TypeScript + Vite + Tailwind CSS。
 - **编辑器内核**：Tiptap v3 官方套件（`@tiptap/react`、`@tiptap/starter-kit`、`@tiptap/markdown`、`@tiptap/extension-table`）。**禁止使用**已停止推荐的第三方旧包 `tiptap-markdown`。
 - **安全删除**：删除用户文件或文件夹时，Rust 后端**必须使用 `trash` crate** 移入 Windows 回收站，严禁直接使用 `std::fs::remove_file` / `remove_dir_all` 永久物理删除。
 
-## 3. 架构职责边界
+## 4. 架构职责边界
 - **Rust 后端负责**：便携数据目录计算、多工作区配置读写（`data/config.json`）、本地 `.md` 目录树扫描、文件读写、回收站删除、文件移动/重命名、文件变更监听（`notify`）。
 - **React 前端负责**：界面渲染、Tiptap 所见即所得编辑、防抖自动保存（500ms）、大纲（TOC）提取与跳转、Excel 表格剪贴板双向转换（`src/utils/tableClipboard.ts`）。
 
-## 4. V1 克制原则（禁止擅自加戏）
+## 5. V1 克制原则（禁止擅自加戏）
 - **V1 严禁添加**：云同步、图床/图片自动转存、暗黑模式/自定义无边框标题栏、全局全文搜索、`Ctrl+P` 弹窗、PDF 导出。上述功能全部留待 V2。
 
-## 5. 工作流规范
+## 6. 工作流规范
 - 每次开始新任务前先读取 `docs/PLAN.md` 确认当前步骤。
 - 严格按 Step 1 ~ Step 6 逐步推进，每完成一步即停下提示用户验收，不要一次性跨步生成大量未验证代码。
-## 6. 里程碑“审批式”自动收尾规则
+## 7. 里程碑“审批式”自动收尾规则
 - 每完成一个 Step 的开发后，必须先暂停并提示用户测试验收，**严禁在用户未验收前擅自 git commit**。
 - 当用户回复“通过”、“验收”或“收尾”时，你必须自动连续执行以下动作（只需等待用户点击终端运行审批）：
   1. 更新 `docs/PLAN.md`，将当前 Step 标记为 `[x]`。

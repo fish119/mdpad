@@ -12,7 +12,7 @@
 - [x] **Step 4：Tiptap v3 所见即所得编辑器与大纲导航**
   - 集成 `@tiptap/react`、`@tiptap/starter-kit`、`@tiptap/markdown`、`@tiptap/extension-table`。
   - 打通点击文件加载、自动防抖保存、`Ctrl+S`、未保存提示以及右侧实时 TOC 大纲跳转。
-- [ ] **Step 5：攻克 Excel 表格双向复制粘贴（重点验收）**
+- [x] **Step 5：攻克 Excel 表格双向复制粘贴（重点验收）**
   - 独立实现 `src/utils/tableClipboard.ts`，并编写 Vitest 单元测试覆盖空单元格、空格、无表头表格等规整场景。
   - 接入编辑器 `paste` / `copy` 拦截及“复制为 Excel”悬浮按钮。
   - **验收标准**：打开本地 Excel 实测双向复制粘贴，格式规整、无多列粘成一列的问题。
