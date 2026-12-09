@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { MouseEvent } from 'react'
+import type { CSSProperties, MouseEvent } from 'react'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
 import type { ContextMenuState, NameDialogState, NodeKind, TreeNode, Workspace } from './types'
@@ -9,6 +9,7 @@ import {
   createFolder,
   deleteToTrash,
   errMsg,
+  getEditorFontFamily,
   listWorkspaces,
   moveEntry,
   readFile,
@@ -20,6 +21,7 @@ import {
 import { FileTree } from './components/FileTree'
 import { ContextMenu } from './components/ContextMenu'
 import { NameDialog } from './components/NameDialog'
+import { SettingsDialog } from './components/SettingsDialog'
 import { TiptapEditor, type TiptapEditorHandle } from './components/TiptapEditor'
 import { TocPanel, extractToc, type TocItem } from './components/TocPanel'
 import type { Editor } from '@tiptap/core'
@@ -86,6 +88,9 @@ export default function App() {
   )
   /** 外部重载序号：递增以强制编辑器 remount，载入磁盘最新内容 */
   const [reloadKey, setReloadKey] = useState(0)
+  /** 编辑器正文字体；null 表示使用系统默认字体 */
+  const [editorFontFamily, setEditorFontFamily] = useState<string | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   /** 最近选中的工作区目录（另存为时默认定位） */
   const lastSelectedDirRef = useRef<string | null>(null)
 
@@ -137,8 +142,9 @@ export default function App() {
 
   async function loadInitial() {
     try {
-      const ws = await listWorkspaces()
+      const [ws, fontFamily] = await Promise.all([listWorkspaces(), getEditorFontFamily()])
       setWorkspaces(ws)
+      setEditorFontFamily(fontFamily)
       const next: Record<string, TreeNode[]> = {}
       for (const w of ws) {
         next[w.path] = await scanDir(w.path)
@@ -601,9 +607,15 @@ export default function App() {
   // ==========================================================================
   const displayName = fileNameOf(currentPath)
   const fullPath = currentPath ?? ''
+  const editorFontStack = editorFontFamily
+    ? `"${editorFontFamily.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}", 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif`
+    : `'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif`
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-white text-slate-800">
+    <div
+      className="flex h-screen w-screen overflow-hidden bg-white text-slate-800"
+      style={{ '--editor-font-family': editorFontStack } as CSSProperties}
+    >
       {/* ===================== 左侧：目录树 ===================== */}
       <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50">
         <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2">
@@ -628,6 +640,18 @@ export default function App() {
           onMenu={openMenu}
           onMove={handleMove}
         />
+        <div className="border-t border-slate-200 px-3 py-2">
+          <button
+            onClick={() => setSettingsOpen(true)}
+            className="flex h-8 w-8 items-center justify-center rounded text-base text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+            title="设置"
+            aria-label="设置"
+          >
+            <span aria-hidden="true" className="leading-none">
+              ⚙
+            </span>
+          </button>
+        </div>
         {error ? (
           <div className="flex items-start justify-between gap-2 border-t border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
             <span>{error}</span>
@@ -719,6 +743,14 @@ export default function App() {
       {menu ? <ContextMenu state={menu} onSelect={handleMenuSelect} /> : null}
       {dialog ? (
         <NameDialog state={dialog} onConfirm={handleDialogConfirm} onCancel={() => setDialog(null)} />
+      ) : null}
+      {settingsOpen ? (
+        <SettingsDialog
+          currentFamily={editorFontFamily}
+          fontStack={editorFontStack}
+          onChange={setEditorFontFamily}
+          onClose={() => setSettingsOpen(false)}
+        />
       ) : null}
 
       {/* ===================== 未保存保护弹窗 ===================== */}

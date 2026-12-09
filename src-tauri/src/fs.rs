@@ -13,6 +13,8 @@ pub struct Workspace {
 struct AppConfig {
     #[serde(default)]
     workspaces: Vec<Workspace>,
+    #[serde(default)]
+    editor_font_family: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -116,6 +118,49 @@ pub fn remove_workspace(path: String, app: tauri::AppHandle) -> Result<Vec<Works
     // 工作区列表变化 → 重建文件监听
     crate::watcher::reconfigure_watcher(&app, &config.workspaces);
     Ok(config.workspaces)
+}
+
+// ---------------------------------------------------------------------------
+// 编辑器字体设置
+// ---------------------------------------------------------------------------
+
+/// 枚举本机系统目录与当前用户目录中的字体族，去重后按名称排序。
+#[tauri::command]
+pub fn list_system_fonts() -> Result<Vec<String>, String> {
+    let mut database = fontdb::Database::new();
+    database.load_system_fonts();
+
+    let mut families = database
+        .faces()
+        .filter_map(|face| face.families.first())
+        .map(|(family, _)| family.trim())
+        .filter(|family| !family.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+
+    families.sort_by(|a, b| {
+        a.to_lowercase()
+            .cmp(&b.to_lowercase())
+            .then_with(|| a.cmp(b))
+    });
+    families.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
+    Ok(families)
+}
+
+#[tauri::command]
+pub fn get_editor_font_family() -> Result<Option<String>, String> {
+    Ok(load_config()?.editor_font_family)
+}
+
+#[tauri::command]
+pub fn set_editor_font_family(font_family: Option<String>) -> Result<Option<String>, String> {
+    let font_family = font_family
+        .map(|family| family.trim().to_string())
+        .filter(|family| !family.is_empty());
+    let mut config = load_config()?;
+    config.editor_font_family = font_family.clone();
+    save_config(&config)?;
+    Ok(font_family)
 }
 
 // ---------------------------------------------------------------------------

@@ -45,6 +45,18 @@ export function writeFile(path: string, content: string): Promise<void> {
   return invoke('write_file', { path, content })
 }
 
+export function listSystemFonts(): Promise<string[]> {
+  return invoke('list_system_fonts')
+}
+
+export function getEditorFontFamily(): Promise<string | null> {
+  return invoke('get_editor_font_family')
+}
+
+export function setEditorFontFamily(fontFamily: string | null): Promise<string | null> {
+  return invoke('set_editor_font_family', { fontFamily })
+}
+
 export function errMsg(e: unknown): string {
   if (typeof e === 'string') return e
   if (e instanceof Error) return e.message

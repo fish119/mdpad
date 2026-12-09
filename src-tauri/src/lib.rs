@@ -41,6 +41,9 @@ pub fn run() {
             fs::delete_to_trash,
             fs::read_file,
             fs::write_file,
+            fs::list_system_fonts,
+            fs::get_editor_font_family,
+            fs::set_editor_font_family,
         ])
         .setup(|app| {
             let webview_dir = portable_data_dir()?.join("webview2");

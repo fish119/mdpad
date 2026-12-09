@@ -35,6 +35,7 @@ textarea {
   font-size: 16px;
   line-height: 1.75;
   color: #1e293b;
+  font-family: var(--editor-font-family);
   word-wrap: break-word;
 }
 

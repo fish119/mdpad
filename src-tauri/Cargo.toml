@@ -24,3 +24,4 @@ tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2.8.4"
 trash = "5.4.0"
 notify = "9"
+fontdb = { version = "0.24.0", default-features = false, features = ["std", "fs", "memmap"] }
