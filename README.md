@@ -1,6 +1,6 @@
 <div align="center">
 
-  \<img src="app-icon.svg" width="96" height="96" alt="马克本 MDPad 图标" />
+  <img src="https://raw.githubusercontent.com/fish119/mdpad/refs/heads/main/app-icon.svg" width="96" height="96" alt="马克本 MDPad 图标" />
 
   <h1>马克本 (MDPad)</h1>
   <p>纯本地、轻量高效、零 C 盘占用的 Windows 便携版 Markdown 编辑器</p>
