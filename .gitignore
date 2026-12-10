@@ -16,4 +16,8 @@ data/
 .DS_Store
 Thumbs.db
 docs/tmp.md
-.quite/
+*development-retrospective*.md
+
+# 开发日志与截图（本地产物）
+logs/
+.screenshots/
