@@ -15,7 +15,7 @@ data/
 *.log
 .DS_Store
 Thumbs.db
-docs/tmp.md
+docs
 *development-retrospective*.md
 
 # 开发日志与截图（本地产物）

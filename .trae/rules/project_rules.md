@@ -7,8 +7,8 @@
 - **绝对禁止**使用 Tauri 默认的 `app_data_dir()`、`app_local_data_dir()`、`app_config_dir()` 或任何指向 `C:\Users\...` / `%APPDATA%` / `%LOCALAPPDATA%` 的路径。
 - **便携数据目录**：所有运行时数据（`config.json`、WebView2 缓存等）必须统一存放在当前可执行文件同级的 `data/` 目录下（开发模式下可使用项目内的 `.dev-data/`，通过 `std::env::current_exe()` 获取路径并兼容）。
 - **WebView2 防写 C 盘配置**：
-  - 在 `tauri.conf.json` 中对主窗口设置 `"create": false`（禁止 Tauri 自动建窗导致回退到 AppData）``。
-  - 在 Rust `setup` 钩子中通过 `WebviewWindowBuilder::from_config` 或 `WebviewWindowBuilder::new` 手动建窗，并**强制调用 `.data_directory(portable_webview_dir)`** 将 `EBWebView` 目录重定向到 `<exe_dir>/data/webview2` ``, ``。
+  - 在 `tauri.conf.json` 中对主窗口设置 `"create": false`（禁止 Tauri 自动建窗导致回退到 AppData）。
+  - 在 Rust `setup` 钩子中通过 `WebviewWindowBuilder::from_config` 或 `WebviewWindowBuilder::new` 手动建窗，并**强制调用 `.data_directory(portable_webview_dir)`** 将 `EBWebView` 目录重定向到 `<exe_dir>/data/webview2`。
 - **打包方式**：默认按 Portable 绿色便携版运行，使用 `cargo tauri build --no-bundle` 构建独立 `.exe`，暂不生成安装包。
 
 ## 2. 极致轻量与零联网（同样是最高优先级）
@@ -37,7 +37,8 @@
 ## 6. 工作流规范
 
 - 每次开始新任务前先读取 `docs/PLAN.md` 确认当前步骤。
-- 严格按 Step 1 ~ Step 6 逐步推进，每完成一步即停下提示用户验收，不要一次性跨步生成大量未验证代码。
+- 严格按 `docs/PLAN.md` 中的阶段/步骤逐步推进，每完成一步即停下提示用户验收，不要一次性跨步生成大量未验证代码。
+- 遵循 `docs/workflow.md` 的五步循环与任务卡规范。
 
 ## 7. 里程碑“审批式”自动收尾规则
 
@@ -48,7 +49,15 @@
   3. 若当前仓库已配置 `origin` 远程仓库，顺便执行 `git push`。
   4. 完成后提示用户：“已完成存档，建议新开一个干净会话继续下一步”。
 
-## 7. 开发自检与构建节流规则（禁止擅自打包）
-- **日常开发迭代期间严禁擅自运行 `cargo tauri build`（或 `--no-bundle`）**：既耗时又产生冗余终端输出浪费上下文。
-- 每次完成代码修改后，只需运行快速静态检查：`npx tsc --noEmit`、`npm run build`（若改了前端，验证生产打包无误）以及 `cargo check`（若改了 Rust）。确认零报错后，直接提示用户在 `cargo tauri dev` 开发环境中测试验收。
-- **仅当用户明确要求**“打包”、“编译 exe”或“构建便携版”时，才执行 `cargo tauri build --no-bundle`。
+## 8. 检查、构建与发布三场景（禁止擅自打包）
+
+统一质量门禁入口：`npm run check`（= `node scripts/check.mjs`），一条命令依次执行 TypeScript 类型检查、oxlint、vitest、`cargo check`（cwd: `src-tauri`）与外链扫描，完整输出写入 `logs/check-<时间戳>.log`，任一步失败即非零退出。
+
+- **场景一 · 日常开发检查**：每次修改后只跑快速静态检查，严禁擅自打包。
+  - 前端改动：本地 `node_modules/.bin/tsc.cmd --noEmit`（**禁止 `npx`**，避免全局 npm 缓存损坏）；若涉及生产打包验证再跑 `npm run build`。
+  - Rust 改动：`cargo check`（cwd: `src-tauri`）。
+  - 统一替代：直接 `npm run check`。
+- **场景二 · 便携构建**：**仅当用户明确要求**“打包”“编译 exe”或“构建便携版”时，才执行 `cargo tauri build --no-bundle`（或 `npm run build:portable`）。
+- **场景三 · 正式发布**：便携构建完成后，按 `docs/checklists/pre-release.md` 逐项验收并留下证据，再执行版本号对齐、打标签与发布归档（见 `docs/workflow.md`）。
+
+> 工具路径一律使用项目本地 `node_modules/.bin` 下的二进制，禁止使用 `npx` 触发本地命令行工具。
