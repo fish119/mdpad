@@ -82,6 +82,13 @@ pub fn reconfigure_watcher(app: &AppHandle, workspaces: &[Workspace]) {
         let p = PathBuf::from(&w.path);
         if p.is_dir() {
             let _ = watcher.watch(&p, RecursiveMode::Recursive);
+            // Windows 上被监听的目录本身被删除时，递归监听收不到事件。
+            // 额外非递归监听父目录，才能捕获「工作区根目录被删除/重命名」。
+            if let Some(parent) = p.parent() {
+                if parent != p {
+                    let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
+                }
+            }
         }
     }
     *guard = Some(watcher);
@@ -89,6 +96,7 @@ pub fn reconfigure_watcher(app: &AppHandle, workspaces: &[Workspace]) {
 
 /// 处理单条 notify 事件，按需向前端发射：
 /// - `fs://tree-changed`：工作区内有文件/文件夹被新增、删除或重命名 → 前端刷新目录树。
+/// - `fs://path-removed`：某路径被删除（文件或目录）→ 前端关闭其下所有标签；若为工作区根目录则移除工作区。
 /// - `fs://file-changed`：某个 `.md` 文件内容被外部修改（且非自身写盘）→ 前端按需重载/提示。
 fn handle_event(app: &AppHandle, res: Result<Event, notify::Error>) {
     let Ok(event) = res else {
@@ -102,21 +110,25 @@ fn handle_event(app: &AppHandle, res: Result<Event, notify::Error>) {
         event.kind,
         EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
     );
+    let is_remove_event = matches!(event.kind, EventKind::Remove(_));
     let is_modify_event = matches!(event.kind, EventKind::Modify(_));
 
     let mut tree_changed = false;
     let mut modified_md: Option<String> = None;
 
     for path in &event.paths {
-        let lower = path.to_string_lossy().to_lowercase();
+        let path_str = path.to_string_lossy().into_owned();
+        let lower = path_str.to_lowercase();
         let is_md = !path.is_dir() && lower.ends_with(".md");
 
         if is_tree_event {
             tree_changed = true;
         }
+        if is_remove_event {
+            let _ = app.emit("fs://path-removed", &path_str);
+        }
         // 仅关心 .md 文件的内容修改；非 .md（临时文件等）忽略
         if is_modify_event && is_md && modified_md.is_none() {
-            let path_str = path.to_string_lossy().into_owned();
             if !is_recent_self_write(&state, &path_str) {
                 modified_md = Some(path_str);
             }

@@ -17,9 +17,30 @@ struct AppConfig {
     editor_font_family: Option<String>,
     #[serde(default)]
     editor_content_width_percent: Option<u8>,
-    /// 上次关闭前打开的文件路径；冷启动无传参时自动恢复。
+    /// 上次关闭前打开的标签列表（仅文件路径，草稿不持久化）；顺序即标签顺序。
     #[serde(default)]
-    last_open_file: Option<String>,
+    open_tabs: Vec<OpenTab>,
+    /// 上次的当前标签路径；冷启动无传参时定位到该标签。
+    #[serde(default)]
+    active_tab_path: Option<String>,
+}
+
+/// 重启恢复用的标签记录：只存路径与标题，不存内容。
+#[derive(Serialize, Deserialize, Clone)]
+pub struct OpenTab {
+    pub path: String,
+    pub title: String,
+    #[serde(default)]
+    pub active: bool,
+}
+
+/// `get_open_tabs` 的返回值：仍存在的标签 + 因文件缺失被跳过的数量。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenTabsSnapshot {
+    pub tabs: Vec<OpenTab>,
+    pub skipped: usize,
+    pub active_tab_path: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -193,18 +214,62 @@ pub fn set_editor_content_width_percent(percent: u8) -> Result<u8, String> {
 }
 
 // ---------------------------------------------------------------------------
-// 上次打开的文件路径（启动自动恢复）
+// 打开的标签列表（重启恢复；只读写 data/config.json，内容始终从磁盘读回）
 // ---------------------------------------------------------------------------
 
+/// 读取标签列表：逐个做 `is_file` 校验，文件已被删除 / 移动的跳过并计数。
 #[tauri::command]
-pub fn get_last_open_file() -> Result<Option<String>, String> {
-    Ok(load_config()?.last_open_file)
+pub fn get_open_tabs() -> Result<OpenTabsSnapshot, String> {
+    let config = load_config()?;
+    let mut tabs = Vec::new();
+    let mut skipped = 0usize;
+    for tab in config.open_tabs {
+        let path = tab.path.trim();
+        if path.is_empty() || !Path::new(path).is_file() {
+            skipped += 1;
+            continue;
+        }
+        tabs.push(OpenTab {
+            path: path.to_string(),
+            title: if tab.title.trim().is_empty() {
+                folder_name(path)
+            } else {
+                tab.title
+            },
+            active: tab.active,
+        });
+    }
+    let active_tab_path = config
+        .active_tab_path
+        .filter(|p| !p.trim().is_empty());
+    Ok(OpenTabsSnapshot {
+        tabs,
+        skipped,
+        active_tab_path,
+    })
 }
 
+/// 写入标签列表：丢弃空路径，并按路径去重（Windows 不区分大小写）。
 #[tauri::command]
-pub fn set_last_open_file(path: Option<String>) -> Result<(), String> {
+pub fn set_open_tabs(
+    tabs: Vec<OpenTab>,
+    active_tab_path: Option<String>,
+) -> Result<(), String> {
     let mut config = load_config()?;
-    config.last_open_file = path.filter(|p| !p.trim().is_empty());
+    let mut seen: Vec<String> = Vec::new();
+    config.open_tabs = tabs
+        .into_iter()
+        .filter(|tab| !tab.path.trim().is_empty())
+        .filter(|tab| {
+            if seen.iter().any(|p| paths_equal(p, &tab.path)) {
+                false
+            } else {
+                seen.push(tab.path.clone());
+                true
+            }
+        })
+        .collect();
+    config.active_tab_path = active_tab_path.filter(|p| !p.trim().is_empty());
     save_config(&config)
 }
 

@@ -1,5 +1,20 @@
 use std::path::PathBuf;
-use tauri::{Manager, WebviewWindowBuilder};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{Emitter, Manager, WebviewWindow, WebviewWindowBuilder};
+
+/// 退出闸门：前端完成「未保存汇总确认」后置 true，此后关闭请求不再被拦截。
+static EXIT_APPROVED: AtomicBool = AtomicBool::new(false);
+
+/// 前端确认退出（已保存 / 已放弃）后调用：放行一次关闭请求。
+#[tauri::command]
+fn exit_app(window: WebviewWindow) -> Result<(), String> {
+    EXIT_APPROVED.store(true, Ordering::SeqCst);
+    if let Err(e) = window.close() {
+        EXIT_APPROVED.store(false, Ordering::SeqCst);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
 
 mod external_file;
 mod fs;
@@ -52,9 +67,19 @@ pub fn run() {
             fs::set_editor_font_family,
             fs::get_editor_content_width_percent,
             fs::set_editor_content_width_percent,
-            fs::get_last_open_file,
-            fs::set_last_open_file,
+            fs::get_open_tabs,
+            fs::set_open_tabs,
+            exit_app,
         ])
+        // 关闭拦截：未保存确认统一交给前端汇总弹窗（app:exit-requested），前端裁决后调用 exit_app 放行。
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && !EXIT_APPROVED.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.emit("app:exit-requested", ());
+                }
+            }
+        })
         .setup(|app| {
             external_file::queue_cold_start(app.handle());
             let webview_dir = portable_data_dir()?.join("webview2");

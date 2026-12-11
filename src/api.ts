@@ -69,12 +69,30 @@ export function setEditorContentWidthPercent(percent: number): Promise<number> {
   return invoke('set_editor_content_width_percent', { percent })
 }
 
-export function getLastOpenFile(): Promise<string | null> {
-  return invoke('get_last_open_file')
+export interface OpenTabRecord {
+  path: string
+  title: string
+  active: boolean
 }
 
-export function setLastOpenFile(path: string | null): Promise<void> {
-  return invoke('set_last_open_file', { path })
+export interface OpenTabsSnapshot {
+  tabs: OpenTabRecord[]
+  /** 配置中有记录、但文件已不存在而被跳过的标签数 */
+  skipped: number
+  activeTabPath: string | null
+}
+
+export function getOpenTabs(): Promise<OpenTabsSnapshot> {
+  return invoke('get_open_tabs')
+}
+
+export function setOpenTabs(tabs: OpenTabRecord[], activeTabPath: string | null): Promise<void> {
+  return invoke('set_open_tabs', { tabs, activeTabPath })
+}
+
+/** 前端完成「未保存汇总确认」后调用，放行一次窗口关闭请求 */
+export function exitApp(): Promise<void> {
+  return invoke('exit_app')
 }
 
 export function errMsg(e: unknown): string {

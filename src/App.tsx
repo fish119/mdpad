@@ -1,26 +1,27 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, MouseEvent } from 'react'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { listen } from '@tauri-apps/api/event'
-import type { ContextMenuState, NameDialogState, NodeKind, TreeNode, Workspace } from './types'
+import type { ContextMenuState, NameDialogState, NodeKind, Tab, TreeNode, Workspace } from './types'
 import {
   addWorkspace,
   createFile,
   createFolder,
   deleteToTrash,
   errMsg,
+  exitApp,
   getEditorContentWidthPercent,
   getEditorFontFamily,
-  getLastOpenFile,
+  getOpenTabs,
   listWorkspaces,
   moveEntry,
   readFile,
   removeWorkspace,
   renameEntry,
   scanDir,
-  setLastOpenFile,
+  setOpenTabs,
   takePendingOpenFile,
   writeFile,
 } from './api'
@@ -28,44 +29,29 @@ import { FileTree } from './components/FileTree'
 import { ContextMenu } from './components/ContextMenu'
 import { NameDialog } from './components/NameDialog'
 import { SettingsDialog } from './components/SettingsDialog'
+import { TabBar } from './components/TabBar'
 import type { TiptapEditorHandle } from './components/TiptapEditor'
 import { TocPanel, extractToc, type TocItem } from './components/TocPanel'
 import type { Editor } from '@tiptap/core'
+import {
+  closeTab as closeTabLogic,
+  closeTabsMatching,
+  createDraftTab,
+  createFileTab,
+  dirOf,
+  fileNameOf,
+  isSupportedOpenPath,
+  isUnder,
+  restoreTabs,
+  retargetTabs,
+  samePath,
+  toOpenTabRecords,
+} from './utils/tabs'
 
 // 编辑器依赖最重，拆成独立 chunk；先显示三栏框架，再异步挂载编辑器。
 const TiptapEditor = lazy(() =>
   import('./components/TiptapEditor').then((module) => ({ default: module.TiptapEditor })),
 )
-
-function isUnder(parent: string, child: string): boolean {
-  const p = parent.toLowerCase()
-  const c = child.toLowerCase()
-  return c === p || c.startsWith(`${p}\\`) || c.startsWith(`${p}/`)
-}
-
-/** Windows 路径不区分大小写，统一小写比较。 */
-function samePath(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase()
-}
-
-/** 从文件路径或标题里提取纯文件名（含扩展名）。 */
-function fileNameOf(path: string | null, fallbackTitle?: string): string {
-  if (path) return path.split(/[\\/]/).pop() ?? path
-  return fallbackTitle ?? '未命名'
-}
-
-/** 取文件所在目录，用于另存为时默认定位。 */
-function dirOf(path: string | null): string | null {
-  if (!path) return null
-  const idx = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'))
-  return idx >= 0 ? path.slice(0, idx) : null
-}
-
-const OPEN_EXTENSIONS = /\.(md|markdown|mdown|mkd|mkdn|txt|text)$/i
-
-function isSupportedOpenPath(path: string): boolean {
-  return OPEN_EXTENSIONS.test(path)
-}
 
 type SaveGuardAction = 'save' | 'discard' | 'cancel'
 
@@ -138,10 +124,19 @@ function ResizeBar({
 }
 
 type SaveGuardState = {
-  visible: boolean
-  /** 弹窗后要执行的后续动作（切换文件 / 新建草稿 / 关闭），由调用方注入） */
+  /** 需要裁决的标签名 */
+  name: string
   onResolve: (action: SaveGuardAction) => void
 } | null
+
+type ExitGuardAction = 'save' | 'discard' | 'cancel'
+
+/** 当前标签被外部修改、且与未保存内容冲突时的提示 */
+interface ExternalPromptState {
+  tabId: string
+  path: string
+  newMd: string
+}
 
 export default function App() {
   // ---------------- 工作区 & 目录树 ----------------
@@ -149,30 +144,57 @@ export default function App() {
   const [trees, setTrees] = useState<Record<string, TreeNode[]>>({})
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
-  // ---------------- 文档状态 ----------------
-  /** 当前打开文件的磁盘路径；null 表示内存草稿 */
-  const [currentPath, setCurrentPath] = useState<string | null>(null)
-  /** 编辑器当前 Markdown 内容 */
-  const [currentMd, setCurrentMd] = useState('')
-  /** 最近一次"已成功写盘"的内容快照 */
-  const [lastSavedMd, setLastSavedMd] = useState('')
-  /** 草稿重置序号：每次关闭/新建草稿递增，强制编辑器 remount 以清空内容 */
-  const [draftSeq, setDraftSeq] = useState(0)
-  /** dirty = 用户输入后尚未写盘；草稿模式下用 currentMd !== 空串 简化判断 */
-  const dirty = currentPath === null ? currentMd.trim().length > 0 : currentMd !== lastSavedMd
+  // ---------------- 标签状态 ----------------
+  /** 标签列表（参与渲染的元数据；正文内容放 contentRef，避免逐键重渲染整个组件） */
+  const [tabs, setTabsState] = useState<Tab[]>([])
+  const [activeTabId, setActiveTabIdState] = useState<string | null>(null)
+  /** tabs / activeTabId 的同步镜像：事件回调与异步流程里读最新值，避免闭包陈旧 */
+  const tabsRef = useRef<Tab[]>([])
+  const activeTabIdRef = useRef<string | null>(null)
+  /** tabId -> 当前 Markdown。每次输入都会变，所以只放 ref，不进 state */
+  const contentRef = useRef(new Map<string, string>())
+  /** tabId -> 编辑次数。保存写盘前后比对，判断写盘期间是否有新输入（不靠 Markdown 字符串比较） */
+  const editVersionRef = useRef(new Map<string, number>())
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null
+  /** 当前标签的磁盘路径；null 表示草稿或空态 */
+  const currentPath = activeTab?.path ?? null
+  const dirty = activeTab?.dirty ?? false
+
+  function commitTabs(next: Tab[]) {
+    tabsRef.current = next
+    setTabsState(next)
+  }
+
+  function setActiveTabId(id: string | null) {
+    activeTabIdRef.current = id
+    setActiveTabIdState(id)
+  }
+
+  function getTab(id: string | null): Tab | undefined {
+    if (id === null) return undefined
+    return tabsRef.current.find((t) => t.id === id)
+  }
+
+  function findTabByPath(path: string): Tab | undefined {
+    return tabsRef.current.find((t) => t.path !== null && samePath(t.path, path))
+  }
+
+  function updateTab(id: string, patch: Partial<Tab>) {
+    if (!tabsRef.current.some((t) => t.id === id)) return
+    commitTabs(tabsRef.current.map((t) => (t.id === id ? { ...t, ...patch } : t)))
+  }
 
   // ---------------- UI 状态 ----------------
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
   const [dialog, setDialog] = useState<NameDialogState | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** 轻提示（例如文件被外部修改后已自动重载），几秒后自动消失 */
+  const [notice, setNotice] = useState<string | null>(null)
   /** dirty 保护弹窗 */
   const [guard, setGuard] = useState<SaveGuardState>(null)
-  /** 当前文件被外部程序修改时的提示弹窗 */
-  const [externalPrompt, setExternalPrompt] = useState<{ path: string; newMd: string } | null>(
-    null,
-  )
-  /** 外部重载序号：递增以强制编辑器 remount，载入磁盘最新内容 */
-  const [reloadKey, setReloadKey] = useState(0)
+  /** 退出时的未保存汇总弹窗：数值为待裁决的 dirty 标签数 */
+  const [exitGuardCount, setExitGuardCount] = useState<number | null>(null)
+  const [externalPrompt, setExternalPrompt] = useState<ExternalPromptState | null>(null)
   /** 编辑器正文字体；null 表示使用系统默认字体 */
   const [editorFontFamily, setEditorFontFamily] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -184,19 +206,26 @@ export default function App() {
   const [contentWidthPercent, setContentWidthPercent] = useState<number>(70)
   /** 最近选中的工作区目录（另存为时默认定位） */
   const lastSelectedDirRef = useRef<string | null>(null)
-  /** 编辑器是否已就绪；切换文件时先置 false，避免旧编辑器接收新请求 */
+  /** 编辑器实例是否已创建 */
   const [editorReady, setEditorReady] = useState(false)
   /** 首屏壳渲染后再挂载编辑器，避免 Tiptap 阻塞窗口显示 */
   const [editorMounted, setEditorMounted] = useState(false)
-  /** 外部文件打开请求（冷启动拉取、单实例事件、Ctrl+O 与拖拽统一排队） */
-  const [openRequest, setOpenRequest] = useState<{ path: string; seq: number } | null>(null)
-  const openSeqRef = useRef(0)
-  const openFileRef = useRef<(path: string) => Promise<void>>(async () => {})
+  /** 启动恢复是否完成：完成前不持久化标签（否则会把空列表写回配置） */
+  const [bootReady, setBootReady] = useState(false)
+  const bootstrappedRef = useRef(false)
+  /** bootReady 的同步镜像：事件监听里的 queueOpenFile 只在挂载时绑定一次，读不到新 state */
+  const bootReadyRef = useRef(false)
+  /** 启动恢复完成前排队的打开请求，恢复完成后统一执行 */
+  const pendingOpensRef = useRef<string[]>([])
 
+  /** 打开文件统一入口：冷启动 / 单实例 / Ctrl+O / 拖拽都先到这里，再走 openOrFocus */
   function queueOpenFile(path: string) {
     if (!isSupportedOpenPath(path)) return
-    openSeqRef.current += 1
-    setOpenRequest({ path, seq: openSeqRef.current })
+    if (bootReadyRef.current) {
+      void openOrFocus(path)
+    } else {
+      pendingOpensRef.current.push(path)
+    }
   }
 
   // 持久化栏宽到 localStorage（仅在用户改动时触发）
@@ -207,50 +236,44 @@ export default function App() {
     localStorage.setItem(LS_RIGHT, String(rightWidth))
   }, [rightWidth])
 
-  // ---------------- 编辑器 ref ----------------
+  // ---------------- 编辑器 / 保存相关 ref ----------------
   const editorRef = useRef<TiptapEditorHandle | null>(null)
+  /** 编辑画布的滚动容器：切标签时记忆 / 恢复每个标签的滚动位置 */
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  /** 编辑器当前已载入的 { tabId, md }：避免同一份内容重复 setContent */
+  const loadedRef = useRef<{ tabId: string; md: string } | null>(null)
+  /** 唯一的待保存任务（500ms 防抖）。全局单 timer：当前实现下不会同时有两个标签在编辑 */
+  const saveTimerRef = useRef<{ tabId: string; timer: number } | null>(null)
+  const guardResolveRef = useRef<((action: SaveGuardAction) => void) | null>(null)
+  const exitGuardResolveRef = useRef<((action: ExitGuardAction) => void) | null>(null)
+  const exitBusyRef = useRef(false)
+  const noticeTimerRef = useRef<number | null>(null)
 
   // 监听回调只在挂载时订阅一次，用 ref 读取最新状态，避免闭包陈旧
   const workspacesRef = useRef<Workspace[]>(workspaces)
   workspacesRef.current = workspaces
-  const currentPathRef = useRef<string | null>(currentPath)
-  currentPathRef.current = currentPath
-  const currentMdRef = useRef(currentMd)
-  currentMdRef.current = currentMd
-  const lastSavedMdRef = useRef(lastSavedMd)
-  lastSavedMdRef.current = lastSavedMd
-  const externalPromptRef = useRef(externalPrompt)
-  externalPromptRef.current = externalPrompt
+  const externalPromptRef = useRef<ExternalPromptState | null>(null)
+
+  /** 同一时刻只保留一个外部变更提示 */
+  function showExternalPrompt(next: ExternalPromptState) {
+    externalPromptRef.current = next
+    setExternalPrompt(next)
+  }
+
+  function hideExternalPrompt() {
+    externalPromptRef.current = null
+    setExternalPrompt(null)
+  }
+
+  function showNotice(text: string) {
+    setNotice(text)
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current = window.setTimeout(() => setNotice(null), 4000)
+  }
 
   // ---------------- TOC ----------------
-  // 不再维护 editor state —— 直接从 ref 拿，彻底绕开闭包/订阅时机问题
   const [tocItems, setTocItems] = useState<TocItem[]>([])
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null)
-
-  // editor 实例就绪时立刻扫一次 + 订阅 update
-  function onEditorReady(inst: Editor) {
-    setEditorReady(true)
-    setTocItems(extractToc(inst))
-    inst.on('update', () => {
-      // 每次 update 再扫一次（兜底）
-      setTocItems(extractToc(inst))
-    })
-    // 优先级：冷启动命令行 / 单实例热启动传参 > 上次打开的文件
-    void takePendingOpenFile()
-      .then((path) => {
-        if (path) {
-          queueOpenFile(path)
-        } else {
-          // 没有外部传参 → 尝试恢复上次打开的文件
-          void getLastOpenFile()
-            .then((last) => {
-              if (last && isSupportedOpenPath(last)) queueOpenFile(last)
-            })
-            .catch(() => {})
-        }
-      })
-      .catch((e) => setError(errMsg(e)))
-  }
 
   // 每次 onChange 都扫 —— 最可靠的信号
   function rescanTocNow() {
@@ -258,19 +281,20 @@ export default function App() {
     if (ed) setTocItems(extractToc(ed))
   }
 
-  // ---------------- 防抖保存 ----------------
-  const debounceTimerRef = useRef<number | null>(null)
-
   // ==========================================================================
-  // 初始化
+  // 初始化 & 启动恢复
   // ==========================================================================
   useEffect(() => {
     // 窗口初始是 hidden 的（Rust 端 .visible(false)），
     // 三栏框架提交后立刻 show，再异步加载编辑器 chunk。
     void getCurrentWindow().show()
     const frame = window.requestAnimationFrame(() => setEditorMounted(true))
-    loadInitial()
-    return () => window.cancelAnimationFrame(frame)
+    void loadInitial()
+    void bootstrapSession()
+    return () => {
+      window.cancelAnimationFrame(frame)
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
+    }
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -305,13 +329,78 @@ export default function App() {
     }
   }
 
+  /**
+   * 启动恢复：读 open_tabs + active_tab_path，逐个从磁盘读回内容。
+   * - 只恢复文件标签，草稿不恢复；文件已不存在的跳过并提示
+   * - 冷启动 / 单实例传入的待打开文件优先：已在列表里则只聚焦，不重复打开
+   */
+  async function bootstrapSession() {
+    if (bootstrappedRef.current) return
+    bootstrappedRef.current = true
+    try {
+      const pendingPath = await takePendingOpenFile()
+      let skipped = 0
+      try {
+        const snapshot = await getOpenTabs()
+        const restored = await restoreTabs(snapshot.tabs, snapshot.activeTabPath, readFile)
+        skipped = snapshot.skipped + restored.skipped
+        if (restored.tabs.length > 0) {
+          for (const tab of restored.tabs) {
+            contentRef.current.set(tab.id, tab.lastSavedContent)
+          }
+          commitTabs([...tabsRef.current, ...restored.tabs])
+          setActiveTabId(restored.activeId)
+        }
+      } catch {
+        // 配置不可读时按空会话启动
+      }
+      bootReadyRef.current = true
+      setBootReady(true)
+      if (skipped > 0) {
+        showNotice(`有 ${skipped} 个标签对应的文件已不存在或无法读取，未恢复`)
+      }
+      if (pendingPath && isSupportedOpenPath(pendingPath)) {
+        void openOrFocus(pendingPath)
+      }
+      // 恢复期间排队的打开请求（Ctrl+O / 拖拽 / 单实例）
+      const queued = pendingOpensRef.current
+      pendingOpensRef.current = []
+      for (const path of queued) {
+        void openOrFocus(path)
+      }
+    } catch (e) {
+      bootReadyRef.current = true
+      setBootReady(true)
+      setError(errMsg(e))
+    }
+  }
+
+  // 持久化标签列表：仅在「打开了什么 / 顺序 / 当前标签」变化时写配置，滚动位置等快照变化不触发
+  const persistKey = toOpenTabRecords(tabs, activeTabId)
+    .map((r) => `${r.active ? '*' : ''}${r.path}`)
+    .join('|')
+  useEffect(() => {
+    if (!bootReady) return
+    const active = getTab(activeTabIdRef.current)
+    void setOpenTabs(
+      toOpenTabRecords(tabsRef.current, activeTabIdRef.current),
+      active?.path ?? null,
+    ).catch(() => {})
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [bootReady, persistKey])
+
   async function refreshAll(list: Workspace[]) {
     const next: Record<string, TreeNode[]> = {}
     for (const w of list) {
       try {
         next[w.path] = await scanDir(w.path)
       } catch {
-        next[w.path] = []
+        // 工作区目录已不存在（例如在资源管理器中被删除）：移除其目录树，避免残留空工作区
+        setTrees((prev) => {
+          const n = { ...prev }
+          delete n[w.path]
+          return n
+        })
       }
     }
     setTrees((prev) => ({ ...prev, ...next }))
@@ -333,6 +422,7 @@ export default function App() {
     }
   }
 
+  /** 移除工作区只影响目录树：已打开的标签原样保留 */
   async function handleRemoveWorkspace(path: string) {
     try {
       const ws = await removeWorkspace(path)
@@ -349,9 +439,6 @@ export default function App() {
         }
         return next
       })
-      if (currentPath && isUnder(path, currentPath)) {
-        closeDocument()
-      }
     } catch (e) {
       setError(errMsg(e))
     }
@@ -395,13 +482,38 @@ export default function App() {
     }
   }
 
+  /** 不经确认直接关闭所有满足条件的标签（用于文件 / 文件夹被删除） */
+  function forceCloseTabs(shouldClose: (tab: Tab) => boolean) {
+    cancelPendingSave()
+    const matched = tabsRef.current.filter(shouldClose)
+    if (matched.length === 0) return
+    const result = closeTabsMatching(tabsRef.current, activeTabIdRef.current, shouldClose)
+    for (const tab of matched) {
+      contentRef.current.delete(tab.id)
+      editVersionRef.current.delete(tab.id)
+      if (externalPromptRef.current?.tabId === tab.id) hideExternalPrompt()
+    }
+    commitTabs(result.tabs)
+    if (result.activeId !== activeTabIdRef.current) {
+      setActiveTabId(result.activeId)
+      setActiveHeadingId(null)
+    }
+    if (result.tabs.length === 0) enterEmptyState()
+  }
+
+  function enterEmptyState() {
+    setEditorReady(false)
+    loadedRef.current = null
+    setTocItems([])
+    setActiveHeadingId(null)
+  }
+
   async function handleDelete(path: string) {
     try {
       await deleteToTrash(path)
-      await refreshAll(workspaces)
-      if (currentPath && isUnder(path, currentPath)) {
-        closeDocument()
-      }
+      // 必须先于刷新目录树关闭标签：否则自动保存会把已删除的文件重新写回
+      forceCloseTabs((tab) => tab.path !== null && isUnder(path, tab.path))
+      await refreshAll(workspacesRef.current)
     } catch (e) {
       setError(errMsg(e))
     }
@@ -417,23 +529,22 @@ export default function App() {
         await createFile(parent, value)
         // 新建完直接打开
         const createdPath = `${parent.replace(/[/\\]$/, '')}\\${fileNameOf(null, ensureMd(value))}`
-        await refreshAll(workspaces)
+        await refreshAll(workspacesRef.current)
         // 等目录树刷新完再定位选中
         setExpanded((prev) => {
           const next = new Set(prev)
           next.add(parent)
           return next
         })
-        await openFile(createdPath)
+        await openOrFocus(createdPath)
       } else if (d.mode === 'new-folder') {
         await createFolder(d.parentPath ?? '', value)
       } else if (d.mode === 'rename') {
         const newPath = await renameEntry(d.targetPath ?? '', value)
-        if (currentPath === d.targetPath) {
-          setCurrentPath(newPath)
-        }
+        // 同步所有匹配标签（含文件夹内文件），不能只改当前标签
+        commitTabs(retargetTabs(tabsRef.current, d.targetPath ?? '', newPath))
       }
-      await refreshAll(workspaces)
+      await refreshAll(workspacesRef.current)
     } catch (e) {
       setError(errMsg(e))
     }
@@ -446,78 +557,140 @@ export default function App() {
   async function handleMove(from: string, toDir: string) {
     try {
       await moveEntry(from, toDir)
-      await refreshAll(workspaces)
-      if (currentPath && isUnder(from, currentPath)) {
-        setCurrentPath((prev) => prev?.replace(from, toDir) ?? prev)
-      }
+      const newPath = `${toDir.replace(/[/\\]$/, '')}\\${fileNameOf(from)}`
+      // 同步所有匹配标签（含文件夹内文件）的路径与标题
+      commitTabs(retargetTabs(tabsRef.current, from, newPath))
+      await refreshAll(workspacesRef.current)
     } catch (e) {
       setError(errMsg(e))
     }
   }
 
   // ==========================================================================
-  // 文档切换 / 打开 / 关闭
+  // 打开 / 切换 / 关闭标签
   // ==========================================================================
-  async function openFile(path: string) {
-    if (samePath(currentPathRef.current ?? '', path)) return
+  /** 已打开则聚焦，未打开则读取并新增标签；目标文件的读盘失败不改变现有状态 */
+  async function openOrFocus(path: string) {
+    if (!isSupportedOpenPath(path)) return
     lastSelectedDirRef.current = dirOf(path)
-    if (debounceTimerRef.current) {
-      window.clearTimeout(debounceTimerRef.current)
-      debounceTimerRef.current = null
-    }
-    // 如果当前有 dirty，需要先弹保护
-    if (dirty) {
-      await new Promise<SaveGuardAction>((resolve) => {
-        setGuard({ visible: true, onResolve: resolve })
-      }).then((action) => {
-        if (action === 'save') {
-          // 先保存再继续打开
-          void saveNow().then(() => openFileAfterGuard(path))
-        } else if (action === 'discard') {
-          openFileAfterGuard(path)
-        }
-        // cancel：不做任何事
-      })
+    const existing = findTabByPath(path)
+    if (existing) {
+      void activateTab(existing.id)
       return
     }
-    openFileAfterGuard(path)
-  }
-
-  openFileRef.current = openFile
-
-  async function openFileAfterGuard(path: string) {
+    let md: string
     try {
-      const md = await readFile(path)
-      if (samePath(currentPathRef.current ?? '', path)) return
-      setEditorReady(false)
-      setCurrentPath(path)
-      setCurrentMd(md)
-      setLastSavedMd(md)
-      setActiveHeadingId(null)
-      // 打开成功 → 持久化到 config，下次启动自动恢复
-      void setLastOpenFile(path).catch(() => {})
+      md = await readFile(path)
     } catch (e) {
       setError(errMsg(e))
+      return
+    }
+    // 读盘期间可能已被其它请求打开
+    const raced = findTabByPath(path)
+    if (raced) {
+      void activateTab(raced.id)
+      return
+    }
+    if (!(await guardDirtyTab(activeTabIdRef.current))) return
+    const again = findTabByPath(path)
+    if (again) {
+      void activateTab(again.id)
+      return
+    }
+    const tab = createFileTab(path, fileNameOf(path), md)
+    contentRef.current.set(tab.id, md)
+    commitTabs([...tabsRef.current, tab])
+    void activateTab(tab.id)
+  }
+
+  /** 切换标签：先快照当前标签的选区与滚动位置，再切换。返回是否真的切换了 */
+  async function activateTab(id: string | null): Promise<boolean> {
+    if (id === activeTabIdRef.current) return true
+    if (!(await guardDirtyTab(activeTabIdRef.current))) return false
+    if (id !== null && !getTab(id)) return false
+    snapshotActiveTab()
+    flushPendingSave()
+    setActiveTabId(id)
+    setActiveHeadingId(null)
+    return true
+  }
+
+  /** 快照当前标签的选区 / 滚动位置（正文已由 onEditorChange 实时写入 contentRef） */
+  function snapshotActiveTab() {
+    const id = activeTabIdRef.current
+    const tab = getTab(id)
+    const handle = editorRef.current
+    if (!tab || !handle) return
+    // 编辑器里若不是该标签的内容（尚未载入），不要用错误的选区覆盖快照
+    if (loadedRef.current?.tabId !== id) return
+    updateTab(id, {
+      selection: handle.getSelection(),
+      scrollTop: scrollRef.current?.scrollTop ?? tab.scrollTop,
+    })
+  }
+
+  /** 把标签内容载入常驻编辑器（同一份内容不重复载入），并恢复光标 / 滚动位置 */
+  function showTabInEditor(tab: Tab | undefined) {
+    const handle = editorRef.current
+    if (!tab || !handle) {
+      if (!tab) setTocItems([])
+      return
+    }
+    const md = contentRef.current.get(tab.id) ?? tab.lastSavedContent
+    const loaded = loadedRef.current
+    const alreadyLoaded = loaded !== null && loaded.tabId === tab.id && loaded.md === md
+    if (!alreadyLoaded) {
+      handle.loadContent(md, tab.selection)
+      loadedRef.current = { tabId: tab.id, md }
+      const ed = handle.getEditor()
+      if (ed) setTocItems(extractToc(ed))
+      setActiveHeadingId(null)
+    }
+    const top = tab.scrollTop
+    window.requestAnimationFrame(() => {
+      if (activeTabIdRef.current !== tab.id) return
+      const el = scrollRef.current
+      if (el) el.scrollTop = top
+    })
+    // 后台标签被外部修改过：切回时再读取最新内容并处理
+    if (tab.externalChange && tab.path) {
+      updateTab(tab.id, { externalChange: null })
+      void resolveExternalChange(tab.id, tab.path)
     }
   }
 
-  function closeDocument() {
-    setEditorReady(false)
-    setCurrentPath(null)
-    setCurrentMd('')
-    setLastSavedMd('')
-    setActiveHeadingId(null)
-    // 关闭文档 → 清除"上次打开"记录
-    void setLastOpenFile(null).catch(() => {})
-    // 递增序号，强制编辑器 remount 清空内容（否则 key 不变时不会重建）
-    setDraftSeq((s) => s + 1)
+  // activeTabId 变化、或编辑器实例新建后，把当前标签载入编辑器
+  useLayoutEffect(() => {
+    if (!editorReady) return
+    showTabInEditor(getTab(activeTabIdRef.current))
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTabId, editorReady])
+
+  async function handleCloseTab(id: string) {
+    const tab = getTab(id)
+    if (!tab) return
+    if (!(await guardDirtyTab(id))) return
+    if (!getTab(id)) return
+    removeTab(id)
   }
 
-  // ==========================================================================
-  // 新建草稿
-  // ==========================================================================
+  /** 关闭标签（已通过未保存确认）：取消其待保存任务，关闭后激活右邻 */
+  function removeTab(id: string) {
+    cancelPendingSave(id)
+    contentRef.current.delete(id)
+    editVersionRef.current.delete(id)
+    if (externalPromptRef.current?.tabId === id) hideExternalPrompt()
+    const result = closeTabLogic(tabsRef.current, id, activeTabIdRef.current)
+    commitTabs(result.tabs)
+    if (result.activeId !== activeTabIdRef.current) {
+      setActiveTabId(result.activeId)
+      setActiveHeadingId(null)
+    }
+    if (result.tabs.length === 0) enterEmptyState()
+  }
+
   async function handleAddCurrentDir() {
-    const dir = dirOf(currentPath)
+    const dir = currentPath ? dirOf(currentPath) : null
     if (!dir) return
     try {
       const ws = await addWorkspace(dir)
@@ -547,41 +720,123 @@ export default function App() {
     }
   }
 
+  /** 新建草稿：新增一个草稿标签（允许同时存在多个草稿） */
   async function handleNewDraft() {
-    if (dirty) {
-      const action = await new Promise<SaveGuardAction>((resolve) => {
-        setGuard({ visible: true, onResolve: resolve })
-      })
-      if (action === 'cancel') return
-      if (action === 'save') {
-        await saveNow()
+    if (!(await guardDirtyTab(activeTabIdRef.current))) return
+    const tab = createDraftTab()
+    contentRef.current.set(tab.id, '')
+    commitTabs([...tabsRef.current, tab])
+    setActiveTabId(tab.id)
+    setActiveHeadingId(null)
+  }
+
+  // ==========================================================================
+  // 未保存确认（切换 / 关闭 / 打开 / 新建共用）
+  // ==========================================================================
+  /** 返回 true 表示可以继续目标动作，false 表示用户取消 */
+  function guardDirtyTab(tabId: string | null): Promise<boolean> {
+    const tab = getTab(tabId)
+    if (!tab || !tab.dirty) return Promise.resolve(true)
+    return new Promise<boolean>((resolve) => {
+      // 同一时刻只应有一个确认流程；兜底先取消旧流程
+      guardResolveRef.current?.('cancel')
+      const resolveGuard = (action: SaveGuardAction) => {
+        guardResolveRef.current = null
+        if (action === 'cancel') {
+          resolve(false)
+        } else if (action === 'discard') {
+          discardTabChanges(tab.id)
+          resolve(true)
+        } else {
+          void saveTabOrDraft(tab.id).then(resolve)
+        }
       }
-    }
-    closeDocument()
+      guardResolveRef.current = resolveGuard
+      setGuard({ name: tab.title, onResolve: resolveGuard })
+    })
+  }
+
+  /** 放弃未保存更改：正文回退到最后一次落盘（或初始读入）的版本 */
+  function discardTabChanges(tabId: string) {
+    const tab = getTab(tabId)
+    if (!tab) return
+    cancelPendingSave(tabId)
+    contentRef.current.set(tabId, tab.lastSavedContent)
+    updateTab(tabId, { dirty: false })
+    // 若该标签随后仍是当前标签（没有切走 / 关闭），把编辑器内容一并回退
+    window.setTimeout(() => {
+      if (activeTabIdRef.current === tabId) showTabInEditor(getTab(tabId))
+    }, 0)
   }
 
   // ==========================================================================
   // 保存逻辑
   // ==========================================================================
-  /** 立即保存：草稿会走另存为弹窗；有 path 直接写盘。 */
-  async function saveNow() {
-    if (currentPath === null) {
-      return saveAsNewDraft()
+  /** 自动保存防抖（500ms）。全局只保留一个待保存任务 */
+  function scheduleSave(tabId: string) {
+    const pending = saveTimerRef.current
+    if (pending) {
+      window.clearTimeout(pending.timer)
+      // 极端情况下切到了另一个标签在输入：先把前一个标签落盘
+      if (pending.tabId !== tabId) flushPendingSave(pending.tabId)
     }
-    try {
-      const path = currentPath
-      const md = currentMd
-      await writeFile(path, md)
-      if (samePath(currentPathRef.current ?? '', path) && currentMdRef.current === md) {
-        setLastSavedMd(md)
-      }
-    } catch (e) {
-      setError(errMsg(e))
-    }
+    const timer = window.setTimeout(() => {
+      saveTimerRef.current = null
+      if (getTab(tabId)?.dirty) void saveTab(tabId)
+    }, 500)
+    saveTimerRef.current = { tabId, timer }
   }
 
-  /** 另存为：弹出系统对话框，确定后写盘并刷新目录树。 */
-  async function saveAsNewDraft() {
+  function cancelPendingSave(tabId?: string) {
+    const pending = saveTimerRef.current
+    if (!pending) return
+    if (tabId !== undefined && pending.tabId !== tabId) return
+    window.clearTimeout(pending.timer)
+    saveTimerRef.current = null
+  }
+
+  /** 立即落盘待保存任务（切走标签 / 关闭前调用） */
+  function flushPendingSave(tabId?: string) {
+    const pending = saveTimerRef.current
+    if (!pending) return
+    if (tabId !== undefined && pending.tabId !== tabId) return
+    cancelPendingSave()
+    if (getTab(pending.tabId)?.dirty) void saveTab(pending.tabId)
+  }
+
+  async function saveTabOrDraft(tabId: string): Promise<boolean> {
+    const tab = getTab(tabId)
+    if (!tab) return false
+    return tab.path !== null ? saveTab(tabId) : saveAsDraft(tabId)
+  }
+
+  /** 写盘。失败时保留 dirty 并提示用户；写盘期间有新输入则继续保持未保存状态 */
+  async function saveTab(tabId: string): Promise<boolean> {
+    const tab = getTab(tabId)
+    if (!tab || tab.path === null) return false
+    const path = tab.path
+    const md = contentRef.current.get(tabId) ?? tab.lastSavedContent
+    cancelPendingSave(tabId)
+    const versionBefore = editVersionRef.current.get(tabId) ?? 0
+    try {
+      await writeFile(path, md)
+    } catch (e) {
+      setError(`保存「${tab.title}」失败：${errMsg(e)}`)
+      return false
+    }
+    // 写盘期间标签可能已被重命名 / 关闭
+    const latest = getTab(tabId)
+    if (!latest || latest.path === null || !samePath(latest.path, path)) return true
+    const editedDuringSave = (editVersionRef.current.get(tabId) ?? 0) !== versionBefore
+    updateTab(tabId, { lastSavedContent: md, dirty: editedDuringSave })
+    return true
+  }
+
+  /** 草稿另存为：弹出系统对话框，确定后写盘，该草稿标签转为文件标签 */
+  async function saveAsDraft(tabId: string): Promise<boolean> {
+    const tab = getTab(tabId)
+    if (!tab || tab.path !== null) return false
+    const md = contentRef.current.get(tabId) ?? ''
     const defaultPath = lastSelectedDirRef.current
       ? `${lastSelectedDirRef.current}\\未命名.md`
       : undefined
@@ -593,65 +848,226 @@ export default function App() {
         { name: '所有文件', extensions: ['*'] },
       ],
     })
-    if (target === null) return // 用户取消
+    if (target === null) return false // 用户取消
+    const finalPath = target.toLowerCase().endsWith('.md') ? target : `${target}.md`
     try {
-      const finalPath = target.toLowerCase().endsWith('.md') ? target : `${target}.md`
-      await writeFile(finalPath, currentMd)
-      setCurrentPath(finalPath)
-      setLastSavedMd(currentMd)
-      await refreshAll(workspaces)
+      await writeFile(finalPath, md)
+      lastSelectedDirRef.current = dirOf(finalPath)
       setExpanded((prev) => {
         const next = new Set(prev)
         const dir = dirOf(finalPath)
         if (dir) next.add(dir)
         return next
       })
-      lastSelectedDirRef.current = dirOf(finalPath)
+      // 目标文件已在另一个标签打开：写入那个标签，草稿标签直接关闭
+      const existing = findTabByPath(finalPath)
+      if (existing && existing.id !== tabId) {
+        contentRef.current.set(existing.id, md)
+        updateTab(existing.id, { lastSavedContent: md, dirty: false })
+        if (!getTab(tabId)) return true
+        cancelPendingSave(tabId)
+        contentRef.current.set(tabId, tab.lastSavedContent)
+        updateTab(tabId, { dirty: false })
+        removeTab(tabId)
+        void activateTab(existing.id)
+        await refreshAll(workspacesRef.current)
+        return true
+      }
+      if (!getTab(tabId)) return true
+      contentRef.current.set(tabId, md)
+      cancelPendingSave(tabId)
+      updateTab(tabId, {
+        path: finalPath,
+        title: fileNameOf(finalPath),
+        lastSavedContent: md,
+        dirty: false,
+      })
+      await refreshAll(workspacesRef.current)
+      return true
     } catch (e) {
       setError(errMsg(e))
+      return false
     }
   }
 
-  // ==========================================================================
-  // 外部文件变更：目录树刷新 / 当前文件安全重载
-  // ==========================================================================
-  /** 把磁盘最新内容载入编辑器（强制 remount），并同步已保存快照。 */
-  function applyExternalReload(newMd: string) {
-    setEditorReady(false)
-    setCurrentMd(newMd)
-    setLastSavedMd(newMd)
-    setReloadKey((k) => k + 1)
+  /** Ctrl+S：立即保存当前标签 */
+  async function saveActive() {
+    const id = activeTabIdRef.current
+    if (id === null) return
+    await saveTabOrDraft(id)
   }
 
-  /** 处理 fs://file-changed：仅当变更的是当前打开文件时才介入。 */
-  async function handleExternalFileChange(changedPath: string) {
-    const cur = currentPathRef.current
-    if (!cur) return
-    if (!samePath(cur, changedPath)) return
-    // 已有提示弹窗待处理时，不再重复弹
-    if (externalPromptRef.current) return
+  // ==========================================================================
+  // 编辑器回调
+  // ==========================================================================
+  /** 用户输入：正文写入 contentRef，dirty 显式置位；文件标签安排自动保存 */
+  function onEditorChange(md: string) {
+    const id = activeTabIdRef.current
+    const tab = id === null ? undefined : getTab(id)
+    if (id === null || !tab) return
+    contentRef.current.set(id, md)
+    editVersionRef.current.set(id, (editVersionRef.current.get(id) ?? 0) + 1)
+    // 文件标签只要编辑过就算未保存；草稿仅在真的有内容时才算
+    const nextDirty = tab.path !== null || md.trim().length > 0
+    if (tab.dirty !== nextDirty) updateTab(id, { dirty: nextDirty })
+    if (tab.path !== null) scheduleSave(id)
+    // 每次内容变更立刻重扫 TOC —— 这是最可靠的时机，不会漏掉任何用户输入
+    rescanTocNow()
+  }
+
+  function onEditorReady(inst: Editor) {
+    // 编辑器是带初始内容（当前标签的已保存版本）挂载的：内容一致则记为「已载入」，避免再解析一遍
+    const id = activeTabIdRef.current
+    const tab = id === null ? undefined : getTab(id)
+    if (id !== null && tab && contentRef.current.get(id) === tab.lastSavedContent) {
+      loadedRef.current = { tabId: id, md: tab.lastSavedContent }
+    }
+    setEditorReady(true)
+    setTocItems(extractToc(inst))
+    inst.on('update', () => {
+      // 每次 update 再扫一次（兜底）
+      setTocItems(extractToc(inst))
+    })
+    const initialTop = tab?.scrollTop ?? 0
+    window.requestAnimationFrame(() => {
+      const el = scrollRef.current
+      if (el && id !== null && tab) el.scrollTop = initialTop
+    })
+  }
+
+  // ==========================================================================
+  // 外部文件变更
+  // ==========================================================================
+  /** 读取磁盘最新内容并处理：有未保存更改 → 冲突提示；否则直接重载并同步已保存快照 */
+  async function resolveExternalChange(tabId: string, path: string) {
+    if (externalPromptRef.current?.tabId === tabId) return
+    let newMd: string
     try {
-      const newMd = await readFile(changedPath)
-      const curMd = currentMdRef.current
-      if (newMd === curMd) return // 内容已一致，无需动作
-      const dirty = curMd !== lastSavedMdRef.current
-      if (dirty) {
-        setExternalPrompt({ path: changedPath, newMd })
-      } else {
-        applyExternalReload(newMd)
-      }
+      newMd = await readFile(path)
     } catch {
-      // 文件可能已被删除/占用，忽略
+      return // 文件可能已被删除 / 占用，忽略
+    }
+    const tab = getTab(tabId)
+    if (!tab || tab.path === null || !samePath(tab.path, path)) return
+    if (newMd === contentRef.current.get(tabId)) return // 内容已一致，无需动作
+    if (tab.dirty) {
+      // 先停掉待执行的自动保存，避免在用户裁决前把本地内容覆盖到外部修改之上
+      cancelPendingSave(tabId)
+      updateTab(tabId, { externalChange: { newMd } })
+      showExternalPrompt({ tabId, path, newMd })
+    } else {
+      applyExternalReload(tabId, newMd)
     }
   }
 
-  // 挂载时订阅 Rust 端 emit 的文件事件（只订阅一次）
+  /** 处理 fs://file-changed：按路径映射到标签；非当前标签只做标记，切回时再处理 */
+  async function handleExternalFileChange(changedPath: string) {
+    const tab = findTabByPath(changedPath)
+    if (!tab || tab.path === null) return
+    if (tab.id === activeTabIdRef.current) {
+      void resolveExternalChange(tab.id, changedPath)
+    } else {
+      let newMd: string
+      try {
+        newMd = await readFile(changedPath)
+      } catch {
+        return
+      }
+      if (newMd === tab.lastSavedContent) return
+      updateTab(tab.id, { externalChange: { newMd } })
+    }
+  }
+
+  /** 处理 fs://path-removed：文件/目录被外部删除 → 关闭其下所有标签；工作区根目录被删则移除工作区 */
+  async function handlePathRemoved(removedPath: string) {
+    // 文件被删：isUnder(文件, 标签路径) 命中该文件；目录被删：命中其下所有文件
+    forceCloseTabs((tab) => tab.path !== null && isUnder(removedPath, tab.path))
+    const ws = workspacesRef.current.find((w) => samePath(w.path, removedPath))
+    if (ws) {
+      await handleRemoveWorkspace(ws.path)
+    }
+  }
+
+  /** 把磁盘最新内容载入标签，并同步 lastSavedContent（避免立即显示未保存） */
+  function applyExternalReload(tabId: string, newMd: string) {
+    const tab = getTab(tabId)
+    if (!tab) return
+    cancelPendingSave(tabId)
+    contentRef.current.set(tabId, newMd)
+    editVersionRef.current.set(tabId, 0)
+    updateTab(tabId, { lastSavedContent: newMd, dirty: false, externalChange: null })
+    if (externalPromptRef.current?.tabId === tabId) hideExternalPrompt()
+    if (activeTabIdRef.current === tabId) {
+      showTabInEditor(getTab(tabId))
+      showNotice(`「${tab.title}」已被外部修改，已重新加载`)
+    }
+  }
+
+  /** 冲突提示里选择「保留本地更改」：丢弃外部版本，本地内容保持未保存状态 */
+  function keepLocalChanges(tabId: string) {
+    hideExternalPrompt()
+    const tab = getTab(tabId)
+    if (!tab) return
+    updateTab(tabId, { externalChange: null })
+    if (tab.path !== null && tab.dirty) scheduleSave(tabId)
+  }
+
+  // ==========================================================================
+  // 退出：汇总所有标签的未保存状态
+  // ==========================================================================
+  async function handleExitRequest() {
+    if (exitBusyRef.current) return
+    const dirtyTabs = tabsRef.current.filter((t) => t.dirty)
+    if (dirtyTabs.length === 0) {
+      await exitApp().catch((e) => setError(errMsg(e)))
+      return
+    }
+    exitBusyRef.current = true
+    const action = await new Promise<ExitGuardAction>((resolve) => {
+      exitGuardResolveRef.current = resolve
+      setExitGuardCount(dirtyTabs.length)
+    })
+    exitGuardResolveRef.current = null
+    setExitGuardCount(null)
+    if (action === 'cancel') {
+      exitBusyRef.current = false
+      return
+    }
+    let aborted = false
+    for (const tab of dirtyTabs) {
+      if (!getTab(tab.id)) continue
+      if (action === 'save') {
+        // 草稿逐个走另存为；任一保存失败或取消则留在应用
+        const ok = await saveTabOrDraft(tab.id)
+        if (!ok) {
+          aborted = true
+          break
+        }
+      } else {
+        discardTabChanges(tab.id)
+      }
+    }
+    if (!aborted) {
+      await exitApp().catch((e) => {
+        setError(errMsg(e))
+        aborted = true
+      })
+    }
+    exitBusyRef.current = false
+  }
+
+  // 挂载时订阅 Rust 端 emit 的事件（只订阅一次，经 actionsRef 调最新实现）
+  const actionsRef = useRef({ openOrFocus, handleExternalFileChange, handlePathRemoved, handleExitRequest })
+  actionsRef.current = { openOrFocus, handleExternalFileChange, handlePathRemoved, handleExitRequest }
+
   useEffect(() => {
     let treeTimer: number | null = null
     let unlistenTree: (() => void) | null = null
     let unlistenFile: (() => void) | null = null
+    let unlistenRemoved: (() => void) | null = null
     let unlistenOpen: (() => void) | null = null
     let unlistenDrop: (() => void) | null = null
+    let unlistenExit: (() => void) | null = null
     let cancelled = false
 
     void (async () => {
@@ -666,9 +1082,16 @@ export default function App() {
         unlistenTree?.()
         return
       }
+      unlistenRemoved = await listen<string>('fs://path-removed', (e) => {
+        if (!cancelled) void actionsRef.current.handlePathRemoved(e.payload)
+      })
+      if (cancelled) {
+        unlistenRemoved?.()
+        return
+      }
       unlistenFile = await listen<string>('fs://file-changed', (e) => {
         if (cancelled) return
-        void handleExternalFileChange(e.payload)
+        void actionsRef.current.handleExternalFileChange(e.payload)
       })
       if (cancelled) return
       unlistenOpen = await listen<string>('open-external-file', (e) => {
@@ -676,6 +1099,13 @@ export default function App() {
       })
       if (cancelled) {
         unlistenOpen?.()
+        return
+      }
+      unlistenExit = await listen('app:exit-requested', () => {
+        if (!cancelled) void actionsRef.current.handleExitRequest()
+      })
+      if (cancelled) {
+        unlistenExit?.()
         return
       }
       unlistenDrop = await getCurrentWebview().onDragDropEvent((event) => {
@@ -690,58 +1120,16 @@ export default function App() {
       if (treeTimer) window.clearTimeout(treeTimer)
       unlistenTree?.()
       unlistenFile?.()
+      unlistenRemoved?.()
       unlistenOpen?.()
       unlistenDrop?.()
+      unlistenExit?.()
     }
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // 编辑器就绪后执行统一打开请求，确保切换文档不会操作已销毁的编辑器。
-  useEffect(() => {
-    if (!editorReady || !openRequest) return
-    setOpenRequest(null)
-    void openFileRef.current(openRequest.path)
-  }, [editorReady, openRequest])
-
   // ==========================================================================
-  // 防抖自动保存
-  // ==========================================================================
-  const scheduleDebouncedSave = useCallback(
-    (md: string) => {
-      // 草稿模式不自动保存
-      if (currentPath === null) return
-      if (debounceTimerRef.current) {
-        window.clearTimeout(debounceTimerRef.current)
-      }
-      debounceTimerRef.current = window.setTimeout(() => {
-        if (md !== lastSavedMdRef.current) {
-          const path = currentPath
-          void writeFile(path, md)
-            .then(() => {
-              if (samePath(currentPathRef.current ?? '', path) && currentMdRef.current === md) {
-                setLastSavedMd(md)
-              }
-            })
-            .catch((e) => setError(errMsg(e)))
-        }
-      }, 500)
-    },
-    [currentPath],
-  )
-
-  // 每次 currentMd 变化触发防抖
-  useEffect(() => {
-    scheduleDebouncedSave(currentMd)
-    return () => {
-      if (debounceTimerRef.current) {
-        window.clearTimeout(debounceTimerRef.current)
-        debounceTimerRef.current = null
-      }
-    }
-  }, [currentMd, scheduleDebouncedSave])
-
-  // ==========================================================================
-  // 快捷键 & 关闭拦截
+  // 快捷键
   // ==========================================================================
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -760,51 +1148,22 @@ export default function App() {
       // Ctrl/Cmd + S：立即保存
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
-        void saveNow()
+        void saveActive()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  useEffect(() => {
-    function onBeforeUnload(e: BeforeUnloadEvent) {
-      if (dirty) {
-        e.preventDefault()
-        e.returnValue = ''
-      }
-    }
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [dirty])
-
-  // ==========================================================================
-  // 编辑器回调：内容变更 / 实例就绪
-  // ==========================================================================
-  function onEditorChange(md: string) {
-    setCurrentMd(md)
-    // 每次内容变更立刻重扫 TOC —— 这是最可靠的时机，不会漏掉任何用户输入
-    rescanTocNow()
-  }
-
   // ==========================================================================
   // TOC 点击跳转：在 ProseMirror 内查找对应 heading 的 DOM 并平滑滚动
   // ==========================================================================
-
   function handleTocJump(_id: string, level: number) {
     if (!editorRef.current) return
     const tiptapDom = document.querySelector('.mdp-editor .ProseMirror') as HTMLElement | null
     if (!tiptapDom) return
-    // 用 textContent + level 匹配（Tiptap heading 节点没有固定 id）
-    // 取当前 TOC 第一项里对应匹配：根据 level + 唯一标题文本
-    const items = tocItems
-    // 简单做法：按 level+text 全文匹配
-    // 但更稳健的方式：遍历编辑器节点找到匹配的 heading，用 editor.commands.focus('head', { scrollIntoView: true })
-    // 我们用 DOM 查询：
-    const allHeadings = tiptapDom.querySelectorAll<HTMLHeadingElement>(
-      'h1, h2, h3, h4',
-    )
-    const idx = items.findIndex((it) => it.level === level && it.id === _id)
+    const allHeadings = tiptapDom.querySelectorAll<HTMLHeadingElement>('h1, h2, h3, h4')
+    const idx = tocItems.findIndex((it) => it.level === level && it.id === _id)
     if (idx >= 0 && allHeadings[idx]) {
       const el = allHeadings[idx]
       el.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -840,7 +1199,7 @@ export default function App() {
   // ==========================================================================
   // 渲染
   // ==========================================================================
-  const displayName = fileNameOf(currentPath)
+  const displayName = activeTab?.title ?? ''
   const fullPath = currentPath ?? ''
   const currentFileOutsideWorkspace =
     currentPath !== null && !workspaces.some((ws) => isUnder(ws.path, currentPath))
@@ -857,10 +1216,7 @@ export default function App() {
       } as CSSProperties}
     >
       {/* ===================== 左侧：目录树 ===================== */}
-      <aside
-        className="flex shrink-0 flex-col bg-slate-50"
-        style={{ width: leftWidth }}
-      >
+      <aside className="flex shrink-0 flex-col bg-slate-50" style={{ width: leftWidth }}>
         <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2">
           <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
             工作区
@@ -879,7 +1235,7 @@ export default function App() {
           expanded={expanded}
           selected={currentPath}
           onToggle={toggleExpand}
-          onSelect={(p) => void openFile(p)}
+          onSelect={(p) => void openOrFocus(p)}
           onMenu={openMenu}
           onMove={handleMove}
         />
@@ -909,26 +1265,41 @@ export default function App() {
 
       {/* ===================== 中间：编辑画布 ===================== */}
       <main className="flex min-w-0 flex-1 flex-col bg-stone-50">
+        {tabs.length > 0 ? (
+          <TabBar
+            tabs={tabs}
+            activeId={activeTabId}
+            onSelect={(id) => void activateTab(id)}
+            onClose={(id) => void handleCloseTab(id)}
+          />
+        ) : null}
+
         {/* 极简状态条 */}
         <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-1.5 text-xs shrink-0">
-          <span
-            className={`inline-block h-2 w-2 rounded-full ${
-              dirty ? 'bg-amber-400' : 'bg-emerald-500'
-            }`}
-            title={dirty ? '有未保存改动' : '已保存'}
-          />
-          <span className="font-medium text-slate-700 truncate">{displayName}</span>
-          {currentPath ? (
-            <span className="text-slate-400 truncate" title={fullPath}>
-              · {fullPath}
-            </span>
+          {activeTab ? (
+            <>
+              <span
+                className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                  dirty ? 'bg-amber-400' : 'bg-emerald-500'
+                }`}
+                title={dirty ? '有未保存改动' : '已保存'}
+              />
+              <span className="font-medium text-slate-700 truncate">{displayName}</span>
+              {currentPath ? (
+                <span className="text-slate-400 truncate" title={fullPath}>
+                  · {fullPath}
+                </span>
+              ) : (
+                <span className="text-slate-400">· 草稿（未落盘，Ctrl+S 另存为）</span>
+              )}
+            </>
           ) : (
-            <span className="text-slate-400">· 草稿（内存中，Ctrl+S 另存为落盘）</span>
+            <span className="text-slate-400">未打开文件</span>
           )}
           <span className="ml-auto shrink-0 text-[11px] text-slate-400">
             Ctrl+O 打开 · Ctrl+S 保存 · Ctrl+N 新建
           </span>
-          {currentFileOutsideWorkspace ? (
+          {currentFileOutsideWorkspace && currentPath ? (
             <button
               onClick={() => void handleAddCurrentDir()}
               className="shrink-0 rounded border border-emerald-200 px-1.5 py-0.5 text-[11px] text-emerald-700 hover:bg-emerald-50"
@@ -937,41 +1308,27 @@ export default function App() {
               + 将所在目录加入工作区
             </button>
           ) : null}
-          <button
-            onClick={() => {
-              if (dirty) {
-                // 直接弹 dirty 保护
-                setGuard({
-                  visible: true,
-                  onResolve: (action) => {
-                    setGuard(null)
-                    if (action === 'save') void saveNow().then(() => closeDocument())
-                    else if (action === 'discard') closeDocument()
-                    // cancel 什么都不做
-                  },
-                })
-              } else {
-                closeDocument()
-              }
-            }}
-            className="ml-1 flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-            title="关闭当前文档"
-          >
-            ×
-          </button>
+          {activeTabId ? (
+            <button
+              onClick={() => void handleCloseTab(activeTabId)}
+              className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+              title="关闭当前标签"
+            >
+              ×
+            </button>
+          ) : null}
         </div>
 
-        {/* 
-          编辑区滚动容器：不用 flex 流布局，让白纸容器靠 mx-auto 绝对居中，
-          靠内容自然撑高（白纸会随 ProseMirror 内容变长而变长，背景色一路到底）
-          始终渲染 TiptapEditor —— 空内容就是空草稿纸，支持 Ctrl+N / 关闭后直接开始输入
+        {/*
+          编辑区滚动容器：白纸容器靠 mx-auto 居中，靠内容自然撑高。
+          有标签时渲染常驻的 TiptapEditor（切换标签不重建）；无标签时显示空态。
         */}
-        <div className="flex-1 overflow-y-auto">
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
           <div
-            className="mx-auto w-full bg-white min-h-[calc(100vh-38px)] shadow-sm"
+            className="mx-auto w-full bg-white min-h-[calc(100vh-74px)] shadow-sm"
             style={{ maxWidth: 'var(--editor-content-width)' }}
           >
-            {editorMounted ? (
+            {editorMounted && activeTab ? (
               <Suspense
                 fallback={
                   <div className="px-8 py-6 text-xs text-slate-400" role="status">
@@ -980,16 +1337,50 @@ export default function App() {
                 }
               >
                 <TiptapEditor
-                  key={`${currentPath ?? `draft-${draftSeq}`}#${reloadKey}`}
                   ref={(inst) => {
                     editorRef.current = inst
                   }}
-                  initialContent={currentMd}
+                  initialContent={activeTab.lastSavedContent}
                   onReady={onEditorReady}
                   onChange={onEditorChange}
                 />
               </Suspense>
-            ) : null}
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-4 py-[16vh] text-slate-400">
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.2"
+                  className="h-12 w-12 text-slate-300"
+                >
+                  <path
+                    d="M6 3h8l4 4v14H6z"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M14 3v4h4" strokeLinejoin="round" />
+                  <path d="M9 12h6M9 15.5h6" strokeLinecap="round" />
+                </svg>
+                <p className="text-sm">尚未打开任何文件</p>
+                <div className="flex gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenFileDialog()}
+                    className="rounded border border-slate-300 bg-white px-3 py-1.5 text-slate-600 hover:bg-slate-50"
+                  >
+                    打开文件 <kbd className="ml-1 text-[11px] text-slate-400">Ctrl+O</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleNewDraft()}
+                    className="rounded bg-emerald-500 px-3 py-1.5 font-medium text-white hover:bg-emerald-600"
+                  >
+                    新建草稿 <kbd className="ml-1 text-[11px] text-emerald-100">Ctrl+N</kbd>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </main>
@@ -997,10 +1388,7 @@ export default function App() {
       <ResizeBar side="right" width={rightWidth} onChange={setRightWidth} />
 
       {/* ===================== 右侧：TOC ===================== */}
-      <aside
-        className="flex shrink-0 flex-col bg-white"
-        style={{ width: rightWidth }}
-      >
+      <aside className="flex shrink-0 flex-col bg-white" style={{ width: rightWidth }}>
         <div className="border-b border-slate-200 px-3 py-2">
           <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
             大纲
@@ -1028,15 +1416,16 @@ export default function App() {
       ) : null}
 
       {/* ===================== 未保存保护弹窗 ===================== */}
-      {guard?.visible ? (
+      {guard ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="w-[360px] rounded-lg bg-white p-5 shadow-2xl">
             <h3 className="mb-2 text-sm font-semibold text-slate-800">保存未保存的更改？</h3>
             <p className="mb-5 text-xs text-slate-500">
-              「{displayName}」有尚未保存的修改。
+              「{guard.name}」有尚未保存的修改。
             </p>
             <div className="flex justify-end gap-2">
               <button
+                autoFocus
                 className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
                 onClick={() => {
                   const cb = guard.onResolve
@@ -1054,7 +1443,7 @@ export default function App() {
                   cb('discard')
                 }}
               >
-                放弃更改
+                不保存
               </button>
               <button
                 className="rounded bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-600"
@@ -1071,34 +1460,87 @@ export default function App() {
         </div>
       ) : null}
 
-      {/* ===================== 外部变更提示弹窗 ===================== */}
+      {/* ===================== 退出前的未保存汇总弹窗 ===================== */}
+      {exitGuardCount !== null ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="w-[380px] rounded-lg bg-white p-5 shadow-2xl">
+            <h3 className="mb-2 text-sm font-semibold text-slate-800">退出前保存更改？</h3>
+            <p className="mb-5 text-xs text-slate-500">
+              有 {exitGuardCount} 个标签包含未保存的修改。
+              {tabs.some((t) => t.dirty && t.path === null) ? '未保存的草稿将逐个弹出「另存为」。' : ''}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                autoFocus
+                className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                onClick={() => {
+                  const cb = exitGuardResolveRef.current
+                  setExitGuardCount(null)
+                  cb?.('cancel')
+                }}
+              >
+                取消
+              </button>
+              <button
+                className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50"
+                onClick={() => {
+                  const cb = exitGuardResolveRef.current
+                  setExitGuardCount(null)
+                  cb?.('discard')
+                }}
+              >
+                全部不保存
+              </button>
+              <button
+                className="rounded bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-600"
+                onClick={() => {
+                  const cb = exitGuardResolveRef.current
+                  setExitGuardCount(null)
+                  cb?.('save')
+                }}
+              >
+                保存全部
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ===================== 外部变更冲突提示 ===================== */}
       {externalPrompt ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="w-[380px] rounded-lg bg-white p-5 shadow-2xl">
             <h3 className="mb-2 text-sm font-semibold text-slate-800">文件已被外部修改</h3>
             <p className="mb-5 text-xs text-slate-500">
-              「{fileNameOf(externalPrompt.path)}」已被其它程序修改，是否重新加载？
+              「{tabs.find((t) => t.id === externalPrompt.tabId)?.title ?? fileNameOf(externalPrompt.path)}」已被其它程序修改，是否重新加载？
               <br />
               重新加载将覆盖当前未保存的更改。
             </p>
             <div className="flex justify-end gap-2">
               <button
                 className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
-                onClick={() => setExternalPrompt(null)}
+                onClick={() => keepLocalChanges(externalPrompt.tabId)}
               >
                 保留本地更改
               </button>
               <button
                 className="rounded bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-600"
-                onClick={() => {
-                  applyExternalReload(externalPrompt.newMd)
-                  setExternalPrompt(null)
-                }}
+                onClick={() => applyExternalReload(externalPrompt.tabId, externalPrompt.newMd)}
               >
                 重新加载
               </button>
             </div>
           </div>
+        </div>
+      ) : null}
+
+      {/* ===================== 轻提示 ===================== */}
+      {notice ? (
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 z-40 -translate-x-1/2 rounded bg-slate-800 px-3 py-1.5 text-xs text-white shadow-lg"
+        >
+          {notice}
         </div>
       ) : null}
     </div>

@@ -1,4 +1,4 @@
-import { useImperativeHandle, forwardRef, useRef, useState } from 'react'
+import { useImperativeHandle, forwardRef, useEffect, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import type { Editor } from '@tiptap/core'
 import { findParentNodeClosestToPos } from '@tiptap/core'
@@ -6,7 +6,9 @@ import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
 import { TableKit } from '@tiptap/extension-table'
 import { CellSelection, TableMap } from '@tiptap/pm/tables'
-import type { Node as PMNode } from '@tiptap/pm/model'
+import type { Node as PMNode, Node as PMDoc } from '@tiptap/pm/model'
+import { AllSelection, Selection, TextSelection } from '@tiptap/pm/state'
+import type { TabSelection } from '../types'
 import {
   matrixToHtmlTable,
   matrixToTsv,
@@ -17,13 +19,86 @@ import {
 export interface TiptapEditorHandle {
   /** 取 editor 实例，供父组件做 TOC 订阅等 */
   getEditor: () => Editor | null
+  /** 程序化载入内容（切换标签 / 外部重载）：不触发 onUpdate，撤销栈从零开始 */
+  loadContent: (md: string, selection?: TabSelection | null) => void
+  /** 当前选区快照（绝对偏移），供切走标签时保存 */
+  getSelection: () => TabSelection | null
+}
+
+/**
+ * 程序化切换文档：不触发 onUpdate（否则会被当成用户输入而置 dirty）。
+ * Tiptap v3 签名为 setContent(content, { contentType, emitUpdate })：
+ * Markdown 扩展只有显式传 contentType='markdown' 才会走 Markdown 解析，否则字符串按 HTML 处理。
+ */
+function replaceDocContent(ed: Editor, md: string) {
+  if (md.trim() === '') {
+    // 空内容用空段落兜底，否则会得到无段落的空 doc，导致无法点击 / 输入
+    ed.commands.setContent('<p></p>', { emitUpdate: false })
+  } else {
+    ed.commands.setContent(md, { contentType: 'markdown', emitUpdate: false })
+  }
+}
+
+/**
+ * 清空撤销栈：setContent 不会重置 history，不清的话切回标签后 Ctrl+Z 会把上一个标签的文档
+ * 撤销回来（并被自动保存写进当前文件）。实现方式是向 history 插件写入一份空历史状态。
+ * 通过状态结构（done / undo 两个分支数组）定位 history 插件，失败时静默（仅丢失「栈清零」这一保证）。
+ */
+function resetUndoHistory(ed: Editor) {
+  try {
+    const state = ed.state
+    const plugin = state.plugins.find((p) => {
+      const s = p.getState(state) as { done?: unknown; undo?: unknown } | null | undefined
+      return (
+        s !== null &&
+        typeof s === 'object' &&
+        Array.isArray((s as { done?: unknown }).done) &&
+        Array.isArray((s as { undo?: unknown }).undo)
+      )
+    })
+    if (!plugin) return
+    const history = plugin.getState(state) as
+      | (Record<string, unknown> & { done: { constructor: { empty: unknown } } })
+      | null
+    const emptyBranch = history?.done?.constructor?.empty
+    if (!history || !emptyBranch) return
+    const HistoryState = Object.getPrototypeOf(history).constructor
+    const tr = ed.state.tr.setMeta(plugin, {
+      historyState: new HistoryState(emptyBranch, emptyBranch, null, 0, -1, false),
+    })
+    tr.setMeta('preventUpdate', true)
+    ed.view.dispatch(tr)
+  } catch {
+    // 拿不到 history 插件时跳过
+  }
+}
+
+/** 把保存的选区映射到新文档：越界截断；位置不再合法（如落在表格里）时回退到文档末尾 */
+function resolveSelection(doc: PMDoc, saved: TabSelection): Selection {
+  const size = doc.content.size
+  const clamp = (n: number) => Math.max(0, Math.min(Math.trunc(n), size))
+  try {
+    const anchor = clamp(saved.anchor)
+    const head = clamp(saved.head)
+    const $anchor = doc.resolve(anchor)
+    const $head = doc.resolve(head)
+    if ($anchor.parent.inlineContent && $head.parent.inlineContent) {
+      return TextSelection.create(doc, anchor, head)
+    }
+    const near = Selection.near($head, 1)
+    if (!(near instanceof AllSelection)) return near
+  } catch {
+    // 落到末尾
+  }
+  return Selection.atEnd(doc)
 }
 
 interface Props {
+  /** 仅在编辑器实例首次挂载时生效；之后的内容切换由父组件调用 loadContent */
   initialContent: string
-  /** 编辑器实例就绪时回调（每次新建/切换 editor 都会触发） */
+  /** 编辑器实例就绪时回调（每次新建 editor 都会触发，标签切换不会） */
   onReady: (editor: Editor) => void
-  /** 内容变更时回调，传入当前 Markdown 字符串 */
+  /** 用户输入导致内容变更时回调，传入当前 Markdown 字符串；程序化载入不触发 */
   onChange: (md: string) => void
 }
 
@@ -120,22 +195,25 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
   { initialContent, onReady, onChange },
   ref,
 ) {
-  const isEmpty = initialContent.trim() === ''
-  const editorRef = useRef<Editor | null>(null)
+  // 实例常驻、不随标签切换重建，因此初始内容只在首次渲染取一次；之后的切换全部走 loadContent
+  const [initialMd] = useState(initialContent)
+  const isEmpty = initialMd.trim() === ''
   const hostRef = useRef<HTMLDivElement | null>(null)
   const lastBtnKeyRef = useRef<string | null>(null)
+  /** 仅用于编辑器事件回调（粘贴等）取当前实例；用 effect 同步，避免 StrictMode 下 onCreate 时序问题 */
+  const editorRef = useRef<Editor | null>(null)
   const [tableBtn, setTableBtn] = useState<{ top: number; left: number } | null>(null)
 
   const editor = useEditor({
     extensions,
     // 空内容用一个空段落兜底，否则 Markdown 解析空串会得到无段落的空 doc，导致无法点击/输入
-    content: isEmpty ? '<p></p>' : initialContent,
+    content: isEmpty ? '<p></p>' : initialMd,
     contentType: isEmpty ? 'html' : 'markdown',
     editorProps: {
       // 粘贴拦截：来自 Excel 的 HTML <table> 或 \t TSV 先清洗成干净表格再插入
       handlePaste: (_view, event) => {
         const ed = editorRef.current
-        if (!ed) return false
+        if (!ed || ed.isDestroyed) return false
         const dt = event.clipboardData
         const matrix = parseClipboard(
           dt?.getData('text/html') || null,
@@ -162,9 +240,10 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
       },
     },
     onCreate: ({ editor }) => {
-      editorRef.current = editor
+      // 注意：这里不回调 onChange。程序化载入 / 初始化不算用户输入，dirty 由真实 update 显式置位
+      // 也不要把实例存进 ref：StrictMode 下会创建两个实例，被丢弃实例的 create 事件反而后触发，
+      // ref 会指向已销毁的实例。统一使用 useEditor 的返回值。
       onReady(editor)
-      onChange(editor.getMarkdown())
     },
     onUpdate: ({ editor }) => {
       onChange(editor.getMarkdown())
@@ -175,9 +254,35 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
     },
   })
 
+  useEffect(() => {
+    editorRef.current = editor
+  }, [editor])
+
   useImperativeHandle(ref, () => ({
     getEditor() {
       return editor ?? null
+    },
+    loadContent(md: string, selection?: TabSelection | null) {
+      const ed = editor
+      if (!ed || ed.isDestroyed) return
+      replaceDocContent(ed, md)
+      resetUndoHistory(ed)
+      if (selection) {
+        try {
+          const next = resolveSelection(ed.state.doc, selection)
+          // preventUpdate：选区恢复不是用户输入，不能触发 onUpdate
+          ed.view.dispatch(ed.state.tr.setSelection(next).setMeta('preventUpdate', true))
+        } catch {
+          // 选区恢复失败不影响内容，光标停在文档开头即可
+        }
+      }
+      updateTableButton(ed)
+    },
+    getSelection() {
+      const ed = editor
+      if (!ed || ed.isDestroyed) return null
+      const sel = ed.state.selection
+      return { anchor: sel.anchor, head: sel.head }
     },
   }))
 
@@ -215,8 +320,8 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
 
   /** 悬浮按钮：复制整张表为 Excel。 */
   async function copyTableAsExcel() {
-    const ed = editorRef.current
-    if (!ed) return
+    const ed = editor
+    if (!ed || ed.isDestroyed) return
     const found = findParentNodeClosestToPos(
       ed.state.selection.$from,
       (n) => n.type.name === 'table',
