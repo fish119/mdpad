@@ -61,3 +61,10 @@
 - **场景三 · 正式发布**：便携构建完成后，按 `docs/checklists/pre-release.md` 逐项验收并留下证据，再执行版本号对齐、打标签与发布归档（见 `docs/workflow.md`）。
 
 > 工具路径一律使用项目本地 `node_modules/.bin` 下的二进制，禁止使用 `npx` 触发本地命令行工具。
+
+## 9. 真机测试归属（禁止自动化 UI 测试）
+
+- 所有真机/界面验收一律由用户手工执行。
+- **严禁**调用 computer-use、browser-use、`browser_use` 子代理、`browser_waiting_for_user_interaction` 或任何自动化 UI 操作、截图比对工具进行测试。
+- Agent/Executor 只负责静态检查、单元测试、构建检查；GUI 行为一律列为「待用户真机验收」。
+- 所有任务卡的「验证方式」必须写明本条，不得要求 Agent 自动操作界面。
