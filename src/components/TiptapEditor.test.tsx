@@ -16,6 +16,7 @@ function setup() {
   const root = createRoot(host)
   const onReady = vi.fn()
   const onChange = vi.fn()
+  const onLoadError = vi.fn()
   let handle: TiptapEditorHandle | null = null
   const render = (initial: string) =>
     root.render(
@@ -27,12 +28,14 @@ function setup() {
           initialContent={initial}
           onReady={onReady}
           onChange={onChange}
+          onLoadError={onLoadError}
         />
       </StrictMode>,
     )
   return {
     render,
     onChange,
+    onLoadError,
     handle: () => handle,
     /** 只在本用例的容器内查询，避免读到其它用例残留的编辑器 */
     text: () => host.querySelector('.ProseMirror')?.textContent ?? '',
@@ -53,6 +56,21 @@ it('挂载后显示初始内容，且不把初始化当作用户输入', async (
   const t = setup()
   await t.mount('# A\n\nAAA')
   expect(t.handle()!.getEditor()?.isDestroyed).toBe(false)
+  expect(t.text()).toBe('AAAA')
+  expect(t.onChange).not.toHaveBeenCalled()
+  await t.unmount()
+})
+
+// 回归：App 固定以空白构造编辑器再调用 loadContent。空白构造与随后的载入都不能被当成用户输入，
+// 否则刚打开的文件会被立即标成未保存
+it('空白构造后 loadContent，不触发 onChange', async () => {
+  const t = setup()
+  await t.mount('')
+  expect(t.text()).toBe('')
+  expect(t.onChange).not.toHaveBeenCalled()
+  await act(async () => {
+    expect(t.handle()!.loadContent('# A\n\nAAA', null)).toBe('ok')
+  })
   expect(t.text()).toBe('AAAA')
   expect(t.onChange).not.toHaveBeenCalled()
   await t.unmount()
@@ -87,5 +105,88 @@ it('空内容载入为一个可输入的空段落', async () => {
   })
   expect(t.text()).toBe('')
   expect(t.handle()!.getEditor()!.state.doc.childCount).toBe(1)
+  await t.unmount()
+})
+
+// 回归：- [ ] / - [x] 任务列表必须能解析、能序列化回 Markdown，且文档结构合法
+it('任务列表可往返，文档结构合法', async () => {
+  const t = setup()
+  await t.mount('- [ ] 待办\n- [x] 已完成')
+  const ed = t.handle()!.getEditor()!
+  expect(ed.state.doc.childCount).toBe(1)
+  expect(() => ed.state.doc.check()).not.toThrow()
+  expect(ed.state.doc.firstChild?.type.name).toBe('taskList')
+  const checkboxes = document.querySelectorAll('.ProseMirror input[type="checkbox"]')
+  expect(checkboxes.length).toBe(2)
+  expect((checkboxes[0] as HTMLInputElement).checked).toBe(false)
+  expect((checkboxes[1] as HTMLInputElement).checked).toBe(true)
+  const md = ed.getMarkdown()
+  expect(md).toContain('- [ ] 待办')
+  expect(md).toContain('- [x] 已完成')
+  await t.unmount()
+})
+
+// 回归：切换标签后撤销，不能把上一篇文档的内容撤销进当前文档
+it('loadContent 之后撤销不会回到上一篇文档', async () => {
+  const t = setup()
+  await t.mount('# A\n\nAAA')
+  const ed = t.handle()!.getEditor()!
+  // 模拟一次用户输入，产生可撤销的历史记录
+  await act(async () => {
+    ed.view.dom.querySelector('p:last-of-type')!.append('!')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  })
+  expect(t.text()).toBe('AAAA!')
+  expect(ed.can().undo()).toBe(true)
+  await act(async () => {
+    t.handle()!.loadContent('# B\n\nBBB', null)
+  })
+  await act(async () => {
+    ed.commands.undo()
+  })
+  expect(t.text()).toBe('BBBB')
+  // onChange 只来自上面模拟的那一次输入；载入与（已被清空的）撤销都不算用户输入
+  expect(t.onChange).toHaveBeenCalledTimes(1)
+  await t.unmount()
+})
+
+// 首次挂载的初始内容不能被误报为「校验失败」，否则每次启动都会弹提示
+it('初始内容正常时不触发 onLoadError', async () => {
+  const t = setup()
+  await t.mount('# 标题\n\n正文 **强调** - [ ] 待办')
+  expect(t.text()).toContain('正文')
+  expect(t.onLoadError).not.toHaveBeenCalled()
+  await t.unmount()
+})
+
+// 回归：含无法解析的节点时，不能整篇变空白，也不能把别的文档残留在画布上
+it('loadContent 部分内容无法解析时降级载入，失败时返回 failed 且画布被清空', async () => {
+  const t = setup()
+  await t.mount('# A\n\nAAA')
+  const ed = t.handle()!.getEditor()!
+  // 独立成段的图片通不过严格校验：应退回宽松载入，正文照常显示，结果标记为降级
+  let result = 'failed' as ReturnType<TiptapEditorHandle['loadContent']>
+  await act(async () => {
+    result = t.handle()!.loadContent('# 封面\n\n![配图](cover.png)\n', null)
+  })
+  expect(result).toBe('degraded')
+  expect(t.text()).toContain('封面')
+  expect(t.onLoadError).not.toHaveBeenCalled()
+  // 连宽松载入也失败：画布清空并如实报告
+  const parse = vi.spyOn(ed.markdown, 'parse').mockImplementation(() => {
+    throw new Error('boom')
+  })
+  await act(async () => {
+    result = t.handle()!.loadContent('# B\n\nBBB', null)
+  })
+  expect(result).toBe('failed')
+  expect(t.text()).toBe('')
+  expect(ed.state.doc.childCount).toBe(1)
+  parse.mockRestore()
+  // 恢复后可以正常载入，编辑器没有坏掉
+  await act(async () => {
+    expect(t.handle()!.loadContent('# C\n\nCCC', null)).toBe('ok')
+  })
+  expect(t.text()).toBe('CCCC')
   await t.unmount()
 })

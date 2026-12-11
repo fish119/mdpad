@@ -47,4 +47,13 @@ export interface Tab {
   selection: TabSelection | null
   /** 非 null 表示磁盘上出现外部修改且待用户处理；newMd 为磁盘最新内容 */
   externalChange: { newMd: string } | null
+  /**
+   * 写盘保护原因：含本版本不支持的语法，或内容解析失败。非 null 时暂停自动保存，
+   * 覆盖保存前必须二次确认；原文不会被一次普通编辑静默改写。
+   */
+  unsupportedReason: string | null
+  /** 原文行尾风格 */
+  lineEnding: '\r\n' | '\n'
+  /** 原文是否以换行结尾 */
+  trailingNewline: boolean
 }

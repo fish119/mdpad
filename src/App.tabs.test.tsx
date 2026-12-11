@@ -8,6 +8,10 @@ const FILES: Record<string, string> = {
   [`${DIR}\\a.md`]: '# A\n\nAAA',
   [`${DIR}\\b.md`]: '# B\n\nBBB',
   [`${DIR}\\c.md`]: '# C\n\nCCC',
+  // 含本版本不支持的语法：载入后进入写盘保护
+  [`${DIR}\\img.md`]: '# 封面\n\n![配图](cover.png)\n',
+  // CRLF 行尾且以换行结尾：保存后风格必须保持
+  [`${DIR}\\crlf.md`]: '# 回车\r\n\r\n正文\r\n',
 }
 
 /** 可变的会话恢复结果：getOpenTabs 返回它 */
@@ -17,6 +21,9 @@ let restore: {
   activeTabPath: string | null
 } = { tabs: [], skipped: 0, activeTabPath: null }
 const written: Record<string, string> = {}
+/** 可变的另存为结果与「目标是否已存在」结果 */
+let saveTarget: string | null = null
+let targetExists = false
 
 vi.mock('./api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api')>()
@@ -35,6 +42,7 @@ vi.mock('./api', async (importOriginal) => {
     takePendingOpenFile: async () => null,
     getOpenTabs: async () => restore,
     setOpenTabs: async () => {},
+    pathExists: async () => targetExists,
     removeWorkspace: async () => [],
     listSystemFonts: async () => [],
     getEditorFontFamily: async () => null,
@@ -53,7 +61,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   open: async () => null,
-  save: async () => null,
+  save: async () => saveTarget,
 }))
 
 import App from './App'
@@ -101,6 +109,8 @@ beforeEach(() => {
   ;(window as unknown as { requestAnimationFrame: (cb: () => void) => number }).requestAnimationFrame =
     ((cb: () => void) => setTimeout(cb, 0)) as unknown as (cb: () => void) => number
   restore = { tabs: [], skipped: 0, activeTabPath: null }
+  saveTarget = null
+  targetExists = false
   for (const k of Object.keys(written)) delete written[k]
   document.body.innerHTML = ''
   host = document.createElement('div')
@@ -136,6 +146,9 @@ it('依次打开多个文件，正文随当前标签变化', async () => {
   await mountApp()
   await openFile(`${DIR}\\a.md`)
   expect(editorText()).toBe('AAAA')
+  // 编辑器以空白构造后再载入正文：载入不能被当成用户输入，刚打开的文件不应是未保存状态
+  expect(host.querySelector('[title="有未保存改动"]')).toBeNull()
+  expect(host.querySelector('[title="已保存"]')).not.toBeNull()
   await openFile(`${DIR}\\b.md`)
   expect(tabTitles()).toEqual(['a.md', 'b.md'])
   expect(activeTitle()).toContain('b.md')
@@ -190,4 +203,65 @@ it('编辑当前标签：防抖后自动保存到该标签的文件', async () =
   expect(editorText()).toBe('BBBB!')
   expect(written[`${DIR}\\b.md`]).toBe('# B\n\nBBB!')
   expect(written[`${DIR}\\a.md`]).toBeUndefined()
+})
+
+// 回归：含不支持语法的文件，一次普通编辑不能把原文里的语法改写掉
+it('受保护文件编辑后不触发自动写盘，并给出状态提示', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\img.md`)
+  const banner = query('[role=status]')
+  expect(banner?.textContent).toContain('已暂停自动保存')
+  const pm = query<HTMLElement>('.ProseMirror')!
+  // 降级载入后图片只剩 alt 文本「配图」：向最后一个块追加文字，不依赖具体的段落结构
+  await act(async () => {
+    pm.lastElementChild!.appendChild(document.createTextNode('!'))
+    await new Promise<void>((r) => setTimeout(r, 700))
+  })
+  await settle()
+  expect(editorText()).toBe('封面配图!')
+  expect(written[`${DIR}\\img.md`]).toBeUndefined()
+  // 切换标签触发的 flushPendingSave 同样不会写盘
+  await openFile(`${DIR}\\a.md`)
+  await openFile(`${DIR}\\img.md`)
+  expect(written[`${DIR}\\img.md`]).toBeUndefined()
+})
+
+// 回归：受保护标签走「另存为」且目标仍是原文件时，写入的是被清洗过的内容，必须先确认覆盖
+it('受保护文件另存为回原文件时需要覆盖确认', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\img.md`)
+  saveTarget = `${DIR}\\img.md`
+  targetExists = true
+  const saveCopy = [...host.querySelectorAll('button')].find(
+    (b) => b.textContent === '另存为副本…',
+  ) as HTMLElement | undefined
+  expect(saveCopy).toBeDefined()
+  await act(async () => {
+    saveCopy!.click()
+  })
+  await settle()
+  expect(host.textContent).toContain('覆盖已有文件？')
+  expect(written[`${DIR}\\img.md`]).toBeUndefined()
+  const overwrite = [...host.querySelectorAll('button')].find(
+    (b) => b.textContent === '覆盖',
+  ) as HTMLElement | undefined
+  await act(async () => {
+    overwrite!.click()
+  })
+  await settle()
+  // 未编辑过的标签保存的是原始文本（含图片语法），不会因降级显示而丢失内容
+  expect(written[`${DIR}\\img.md`]).toBe(FILES[`${DIR}\\img.md`])
+})
+
+// 回归：编辑器统一输出 \n，不能因此把 CRLF 文件整体改写成 LF、或丢掉末尾换行
+it('CRLF 文件保存后行尾风格与末尾换行保持不变', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\crlf.md`)
+  const pm = query<HTMLElement>('.ProseMirror')!
+  await act(async () => {
+    pm.querySelector('p:last-of-type')!.appendChild(document.createTextNode('!'))
+    await new Promise<void>((r) => setTimeout(r, 700))
+  })
+  await settle()
+  expect(written[`${DIR}\\crlf.md`]).toBe('# 回车\r\n\r\n正文!\r\n')
 })

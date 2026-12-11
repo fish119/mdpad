@@ -45,6 +45,10 @@ export function writeFile(path: string, content: string): Promise<void> {
   return invoke('write_file', { path, content })
 }
 
+export function pathExists(path: string): Promise<boolean> {
+  return invoke('path_exists', { path })
+}
+
 export function takePendingOpenFile(): Promise<string | null> {
   return invoke('take_pending_open_file')
 }

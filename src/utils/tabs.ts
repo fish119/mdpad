@@ -1,5 +1,6 @@
 import type { OpenTabRecord } from '../api'
 import type { Tab } from '../types'
+import { detectSourceFormat, detectUnsupportedMarkdown } from './markdownGuard'
 
 // ---------------------------------------------------------------------------
 // 路径工具：Windows 路径不区分大小写，分隔符归一化后再比较；显示始终用原始字符串
@@ -63,6 +64,8 @@ export function createFileTab(path: string, title: string, content: string): Tab
     scrollTop: 0,
     selection: null,
     externalChange: null,
+    unsupportedReason: detectUnsupportedMarkdown(content),
+    ...detectSourceFormat(content),
   }
 }
 
@@ -77,6 +80,9 @@ export function createDraftTab(): Tab {
     scrollTop: 0,
     selection: null,
     externalChange: null,
+    unsupportedReason: null,
+    lineEnding: '\n',
+    trailingNewline: false,
   }
 }
 

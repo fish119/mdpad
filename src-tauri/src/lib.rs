@@ -62,6 +62,7 @@ pub fn run() {
             fs::delete_to_trash,
             fs::read_file,
             fs::write_file,
+            fs::path_exists,
             fs::list_system_fonts,
             fs::get_editor_font_family,
             fs::set_editor_font_family,

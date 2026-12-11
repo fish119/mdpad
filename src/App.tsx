@@ -17,6 +17,7 @@ import {
   getOpenTabs,
   listWorkspaces,
   moveEntry,
+  pathExists,
   readFile,
   removeWorkspace,
   renameEntry,
@@ -47,6 +48,7 @@ import {
   samePath,
   toOpenTabRecords,
 } from './utils/tabs'
+import { detectSourceFormat, detectUnsupportedMarkdown, normalizeLineEndings, restoreSourceFormat } from './utils/markdownGuard'
 
 // 编辑器依赖最重，拆成独立 chunk；先显示三栏框架，再异步挂载编辑器。
 const TiptapEditor = lazy(() =>
@@ -54,6 +56,20 @@ const TiptapEditor = lazy(() =>
 )
 
 type SaveGuardAction = 'save' | 'discard' | 'cancel'
+
+/** 通用弹窗的按钮结果：extra 为「另存为」这类第三选项 */
+type PromptChoice = 'confirm' | 'extra' | 'cancel'
+
+interface PromptState {
+  title: string
+  message: string
+  /** 是否显示「取消」；为 false 时是只有一个按钮的提示 */
+  cancel: boolean
+  confirmLabel: string
+  extraLabel?: string
+  /** 确认按钮为破坏性操作时使用警示色 */
+  danger?: boolean
+}
 
 const LS_LEFT = 'mdpad.leftWidth'
 const LS_RIGHT = 'mdpad.rightWidth'
@@ -195,6 +211,8 @@ export default function App() {
   /** 退出时的未保存汇总弹窗：数值为待裁决的 dirty 标签数 */
   const [exitGuardCount, setExitGuardCount] = useState<number | null>(null)
   const [externalPrompt, setExternalPrompt] = useState<ExternalPromptState | null>(null)
+  /** 通用弹窗：写盘保护确认 / 另存为覆盖确认 / 文件解析失败提示 */
+  const [prompt, setPrompt] = useState<PromptState | null>(null)
   /** 编辑器正文字体；null 表示使用系统默认字体 */
   const [editorFontFamily, setEditorFontFamily] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -248,6 +266,23 @@ export default function App() {
   const exitGuardResolveRef = useRef<((action: ExitGuardAction) => void) | null>(null)
   const exitBusyRef = useRef(false)
   const noticeTimerRef = useRef<number | null>(null)
+  const promptResolveRef = useRef<((choice: PromptChoice) => void) | null>(null)
+
+  /** 弹出通用确认 / 提示弹窗；同一时刻只保留一个，后弹出的会取消先前的（按 cancel 结算） */
+  function openPrompt(title: string, message: string, options: Partial<PromptState> = {}) {
+    promptResolveRef.current?.('cancel')
+    return new Promise<PromptChoice>((resolve) => {
+      promptResolveRef.current = resolve
+      setPrompt({ title, message, cancel: true, confirmLabel: '确定', ...options })
+    })
+  }
+
+  function closePrompt(choice: PromptChoice) {
+    const cb = promptResolveRef.current
+    promptResolveRef.current = null
+    setPrompt(null)
+    cb?.(choice)
+  }
 
   // 监听回调只在挂载时订阅一次，用 ref 读取最新状态，避免闭包陈旧
   const workspacesRef = useRef<Workspace[]>(workspaces)
@@ -629,22 +664,49 @@ export default function App() {
     })
   }
 
-  /** 把标签内容载入常驻编辑器（同一份内容不重复载入），并恢复光标 / 滚动位置 */
-  function showTabInEditor(tab: Tab | undefined) {
+  /** 把标签内容载入常驻编辑器（同一份内容不重复载入），并恢复光标 / 滚动位置。返回是否载入成功 */
+  function showTabInEditor(tab: Tab | undefined): boolean {
     const handle = editorRef.current
     if (!tab || !handle) {
       if (!tab) setTocItems([])
-      return
+      return false
     }
     const md = contentRef.current.get(tab.id) ?? tab.lastSavedContent
     const loaded = loadedRef.current
     const alreadyLoaded = loaded !== null && loaded.tabId === tab.id && loaded.md === md
     if (!alreadyLoaded) {
-      handle.loadContent(md, tab.selection)
+      const result = handle.loadContent(md, tab.selection)
+      if (result === 'failed') {
+        // 载入失败：编辑器已清空，与当前标签保持对应（不会把别的标签正文写进本标签）；
+        // 同时进入写盘保护，避免把空白内容自动保存回原文件
+        loadedRef.current = { tabId: tab.id, md: '' }
+        contentRef.current.set(tab.id, '')
+        updateTab(tab.id, {
+          dirty: false,
+          externalChange: null,
+          unsupportedReason: '内容解析失败，当前仅显示空白',
+        })
+        setTocItems([])
+        setActiveHeadingId(null)
+        // 延后到宏任务再弹窗：此刻仍在 React 提交阶段，同步弹窗会与编辑器的同步重渲染打架
+        window.setTimeout(() => {
+          void openPrompt(
+            '无法打开文件',
+            `「${tab.title}」的内容无法被编辑器解析，已按空白显示。为避免损坏原文件，该标签已暂停自动保存；关闭后重新打开可再次尝试。`,
+            { cancel: false },
+          )
+        }, 0)
+        return false
+      }
+      if (result === 'degraded' && tab.unsupportedReason === null) {
+        // 部分内容无法解析（已尽量显示其余部分）：未知的语法损耗同样要停自动保存，等用户裁决
+        updateTab(tab.id, { unsupportedReason: '有部分内容无法解析，未按原样显示' })
+      }
       loadedRef.current = { tabId: tab.id, md }
       const ed = handle.getEditor()
       if (ed) setTocItems(extractToc(ed))
       setActiveHeadingId(null)
+      if (result === 'degraded') showNotice(`「${tab.title}」有部分内容无法解析，已暂停自动保存`)
     }
     const top = tab.scrollTop
     window.requestAnimationFrame(() => {
@@ -657,6 +719,7 @@ export default function App() {
       updateTab(tab.id, { externalChange: null })
       void resolveExternalChange(tab.id, tab.path)
     }
+    return true
   }
 
   // activeTabId 变化、或编辑器实例新建后，把当前标签载入编辑器
@@ -782,7 +845,9 @@ export default function App() {
     }
     const timer = window.setTimeout(() => {
       saveTimerRef.current = null
-      if (getTab(tabId)?.dirty) void saveTab(tabId)
+      const pendingTab = getTab(tabId)
+      // 写盘保护中的标签不自动保存，保持未保存状态由用户裁决
+      if (pendingTab?.dirty && pendingTab.unsupportedReason === null) void saveTab(tabId)
     }, 500)
     saveTimerRef.current = { tabId, timer }
   }
@@ -795,19 +860,31 @@ export default function App() {
     saveTimerRef.current = null
   }
 
-  /** 立即落盘待保存任务（切走标签 / 关闭前调用） */
+  /** 立即落盘待保存任务（切走标签 / 关闭前调用）；写盘保护中的标签跳过并保留未保存状态 */
   function flushPendingSave(tabId?: string) {
     const pending = saveTimerRef.current
     if (!pending) return
     if (tabId !== undefined && pending.tabId !== tabId) return
     cancelPendingSave()
-    if (getTab(pending.tabId)?.dirty) void saveTab(pending.tabId)
+    const pendingTab = getTab(pending.tabId)
+    if (pendingTab?.dirty && pendingTab.unsupportedReason === null) void saveTab(pending.tabId)
   }
 
   async function saveTabOrDraft(tabId: string): Promise<boolean> {
     const tab = getTab(tabId)
     if (!tab) return false
-    return tab.path !== null ? saveTab(tabId) : saveAsDraft(tabId)
+    if (tab.path === null) return saveAsDraft(tabId)
+    if (tab.unsupportedReason !== null) {
+      // 受保护标签：覆盖保存会改写 / 丢失本版本不支持的语法，必须由用户明确确认
+      const choice = await openPrompt(
+        '覆盖保存？',
+        `「${tab.title}」${tab.unsupportedReason}。\n继续覆盖保存会改写或丢失这部分内容；也可以「另存为」副本，保留原文件不动。`,
+        { confirmLabel: '覆盖保存', extraLabel: '另存为…', danger: true },
+      )
+      if (choice === 'cancel') return false
+      if (choice === 'extra') return saveAsDraft(tabId)
+    }
+    return saveTab(tabId)
   }
 
   /** 写盘。失败时保留 dirty 并提示用户；写盘期间有新输入则继续保持未保存状态 */
@@ -819,7 +896,8 @@ export default function App() {
     cancelPendingSave(tabId)
     const versionBefore = editVersionRef.current.get(tabId) ?? 0
     try {
-      await writeFile(path, md)
+      // 编辑器统一输出 \n：按原文风格还原行尾与末尾换行，避免无谓地改写整个文件
+      await writeFile(path, restoreSourceFormat(md, tab))
     } catch (e) {
       setError(`保存「${tab.title}」失败：${errMsg(e)}`)
       return false
@@ -832,14 +910,17 @@ export default function App() {
     return true
   }
 
-  /** 草稿另存为：弹出系统对话框，确定后写盘，该草稿标签转为文件标签 */
+  /**
+   * 另存为：弹出系统对话框，确定后写盘，该标签转为（或指向）新文件。
+   * 草稿标签与写盘保护中的文件标签共用；原文件不会被改动。
+   */
   async function saveAsDraft(tabId: string): Promise<boolean> {
     const tab = getTab(tabId)
-    if (!tab || tab.path !== null) return false
+    if (!tab) return false
     const md = contentRef.current.get(tabId) ?? ''
-    const defaultPath = lastSelectedDirRef.current
-      ? `${lastSelectedDirRef.current}\\未命名.md`
-      : undefined
+    const defaultPath =
+      tab.path ??
+      (lastSelectedDirRef.current ? `${lastSelectedDirRef.current}\\未命名.md` : undefined)
     const target = await save({
       title: '另存为',
       defaultPath,
@@ -851,7 +932,18 @@ export default function App() {
     if (target === null) return false // 用户取消
     const finalPath = target.toLowerCase().endsWith('.md') ? target : `${target}.md`
     try {
-      await writeFile(finalPath, md)
+      // 保存对话框自带的覆盖确认只覆盖用户键入的原名；补上 .md 后是否撞上已有文件需要自行确认。
+      // 写盘保护中的标签连「另存为回原文件」也必须确认：此时写入的是被清洗过的内容，等同于覆盖保存
+      const isSelf = tab.path !== null && samePath(tab.path, finalPath)
+      if ((!isSelf || tab.unsupportedReason !== null) && (await pathExists(finalPath))) {
+        const choice = await openPrompt(
+          '覆盖已有文件？',
+          `「${fileNameOf(finalPath)}」已经存在，另存为将覆盖该文件，且无法撤销。`,
+          { confirmLabel: '覆盖', danger: true },
+        )
+        if (choice !== 'confirm') return false
+      }
+      await writeFile(finalPath, restoreSourceFormat(md, tab))
       lastSelectedDirRef.current = dirOf(finalPath)
       setExpanded((prev) => {
         const next = new Set(prev)
@@ -859,11 +951,15 @@ export default function App() {
         if (dir) next.add(dir)
         return next
       })
-      // 目标文件已在另一个标签打开：写入那个标签，草稿标签直接关闭
+      // 目标文件已在另一个标签打开：写入那个标签，当前标签直接关闭
       const existing = findTabByPath(finalPath)
       if (existing && existing.id !== tabId) {
         contentRef.current.set(existing.id, md)
-        updateTab(existing.id, { lastSavedContent: md, dirty: false })
+        updateTab(existing.id, {
+          lastSavedContent: md,
+          dirty: false,
+          unsupportedReason: detectUnsupportedMarkdown(md),
+        })
         if (!getTab(tabId)) return true
         cancelPendingSave(tabId)
         contentRef.current.set(tabId, tab.lastSavedContent)
@@ -881,6 +977,8 @@ export default function App() {
         title: fileNameOf(finalPath),
         lastSavedContent: md,
         dirty: false,
+        // 新文件按实际写入的内容重新判定，通常不再处于写盘保护（行尾风格沿用写盘时的设置）
+        unsupportedReason: detectUnsupportedMarkdown(restoreSourceFormat(md, tab)),
       })
       await refreshAll(workspacesRef.current)
       return true
@@ -910,18 +1008,15 @@ export default function App() {
     // 文件标签只要编辑过就算未保存；草稿仅在真的有内容时才算
     const nextDirty = tab.path !== null || md.trim().length > 0
     if (tab.dirty !== nextDirty) updateTab(id, { dirty: nextDirty })
-    if (tab.path !== null) scheduleSave(id)
+    // 写盘保护中的标签不安排自动保存，改动保留在标签里等用户裁决
+    if (tab.path !== null && tab.unsupportedReason === null) scheduleSave(id)
     // 每次内容变更立刻重扫 TOC —— 这是最可靠的时机，不会漏掉任何用户输入
     rescanTocNow()
   }
 
   function onEditorReady(inst: Editor) {
-    // 编辑器是带初始内容（当前标签的已保存版本）挂载的：内容一致则记为「已载入」，避免再解析一遍
-    const id = activeTabIdRef.current
-    const tab = id === null ? undefined : getTab(id)
-    if (id !== null && tab && contentRef.current.get(id) === tab.lastSavedContent) {
-      loadedRef.current = { tabId: id, md: tab.lastSavedContent }
-    }
+    // 编辑器固定以空白挂载，当前标签的内容由 showTabInEditor 统一载入（含不支持语法的降级 / 保护判断）
+    const tab = activeTabIdRef.current === null ? undefined : getTab(activeTabIdRef.current)
     setEditorReady(true)
     setTocItems(extractToc(inst))
     inst.on('update', () => {
@@ -931,7 +1026,7 @@ export default function App() {
     const initialTop = tab?.scrollTop ?? 0
     window.requestAnimationFrame(() => {
       const el = scrollRef.current
-      if (el && id !== null && tab) el.scrollTop = initialTop
+      if (el && tab) el.scrollTop = initialTop
     })
   }
 
@@ -949,7 +1044,11 @@ export default function App() {
     }
     const tab = getTab(tabId)
     if (!tab || tab.path === null || !samePath(tab.path, path)) return
-    if (newMd === contentRef.current.get(tabId)) return // 内容已一致，无需动作
+    // 行尾风格不同不算内容变化（编辑器内统一为 \n，磁盘上可能是 \r\n）
+    const current = contentRef.current.get(tabId)
+    if (current !== undefined && normalizeLineEndings(newMd) === normalizeLineEndings(current)) {
+      return // 内容已一致，无需动作
+    }
     if (tab.dirty) {
       // 先停掉待执行的自动保存，避免在用户裁决前把本地内容覆盖到外部修改之上
       cancelPendingSave(tabId)
@@ -973,7 +1072,7 @@ export default function App() {
       } catch {
         return
       }
-      if (newMd === tab.lastSavedContent) return
+      if (normalizeLineEndings(newMd) === normalizeLineEndings(tab.lastSavedContent)) return
       updateTab(tab.id, { externalChange: { newMd } })
     }
   }
@@ -995,11 +1094,18 @@ export default function App() {
     cancelPendingSave(tabId)
     contentRef.current.set(tabId, newMd)
     editVersionRef.current.set(tabId, 0)
-    updateTab(tabId, { lastSavedContent: newMd, dirty: false, externalChange: null })
+    updateTab(tabId, {
+      lastSavedContent: newMd,
+      dirty: false,
+      externalChange: null,
+      // 外部版本可能带来 / 去掉不支持的语法，行尾风格也可能变化
+      unsupportedReason: detectUnsupportedMarkdown(newMd),
+      ...detectSourceFormat(newMd),
+    })
     if (externalPromptRef.current?.tabId === tabId) hideExternalPrompt()
     if (activeTabIdRef.current === tabId) {
-      showTabInEditor(getTab(tabId))
-      showNotice(`「${tab.title}」已被外部修改，已重新加载`)
+      const loaded = showTabInEditor(getTab(tabId))
+      if (loaded) showNotice(`「${tab.title}」已被外部修改，已重新加载`)
     }
   }
 
@@ -1009,7 +1115,7 @@ export default function App() {
     const tab = getTab(tabId)
     if (!tab) return
     updateTab(tabId, { externalChange: null })
-    if (tab.path !== null && tab.dirty) scheduleSave(tabId)
+    if (tab.path !== null && tab.dirty && tab.unsupportedReason === null) scheduleSave(tabId)
   }
 
   // ==========================================================================
@@ -1319,6 +1425,24 @@ export default function App() {
           ) : null}
         </div>
 
+        {/* 写盘保护提示：含本版本不支持的语法 / 解析失败的文件，暂停自动保存并说明原因 */}
+        {activeTab?.unsupportedReason ? (
+          <div
+            role="status"
+            className="flex shrink-0 items-center gap-3 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs text-amber-800"
+          >
+            <span>
+              「{activeTab.title}」{activeTab.unsupportedReason}，已暂停自动保存；覆盖保存会改写或丢失相关内容。
+            </span>
+            <button
+              className="ml-auto shrink-0 rounded border border-amber-300 px-2 py-0.5 font-medium hover:bg-amber-100"
+              onClick={() => void saveAsDraft(activeTab.id)}
+            >
+              另存为副本…
+            </button>
+          </div>
+        ) : null}
+
         {/*
           编辑区滚动容器：白纸容器靠 mx-auto 居中，靠内容自然撑高。
           有标签时渲染常驻的 TiptapEditor（切换标签不重建）；无标签时显示空态。
@@ -1340,9 +1464,16 @@ export default function App() {
                   ref={(inst) => {
                     editorRef.current = inst
                   }}
-                  initialContent={activeTab.lastSavedContent}
+                  initialContent=""
                   onReady={onEditorReady}
                   onChange={onEditorChange}
+                  onLoadError={(message) => {
+                    void openPrompt(
+                      '内容校验提示',
+                      `编辑器检测到无法完整解析的内容（${message}），部分内容可能未按原样显示；保存前请留意。`,
+                      { cancel: false },
+                    )
+                  }}
                 />
               </Suspense>
             ) : (
@@ -1454,6 +1585,44 @@ export default function App() {
                 }}
               >
                 保存
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ===================== 通用提示 / 确认弹窗 ===================== */}
+      {prompt ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="w-[400px] rounded-lg bg-white p-5 shadow-2xl">
+            <h3 className="mb-2 text-sm font-semibold text-slate-800">{prompt.title}</h3>
+            <p className="mb-5 text-xs leading-5 whitespace-pre-line text-slate-500">{prompt.message}</p>
+            <div className="flex justify-end gap-2">
+              {prompt.cancel ? (
+                <button
+                  autoFocus
+                  className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                  onClick={() => closePrompt('cancel')}
+                >
+                  取消
+                </button>
+              ) : null}
+              {prompt.extraLabel ? (
+                <button
+                  className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50"
+                  onClick={() => closePrompt('extra')}
+                >
+                  {prompt.extraLabel}
+                </button>
+              ) : null}
+              <button
+                autoFocus={!prompt.cancel}
+                className={`rounded px-3 py-1.5 text-xs font-medium text-white ${
+                  prompt.danger ? 'bg-amber-500 hover:bg-amber-600' : 'bg-emerald-500 hover:bg-emerald-600'
+                }`}
+                onClick={() => closePrompt('confirm')}
+              >
+                {prompt.confirmLabel}
               </button>
             </div>
           </div>

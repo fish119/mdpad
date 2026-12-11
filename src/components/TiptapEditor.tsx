@@ -4,9 +4,10 @@ import type { Editor } from '@tiptap/core'
 import { findParentNodeClosestToPos } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
+import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
 import { CellSelection, TableMap } from '@tiptap/pm/tables'
-import type { Node as PMNode, Node as PMDoc } from '@tiptap/pm/model'
+import { Fragment, type Mark, type Node as PMNode, type Node as PMDoc, type Schema } from '@tiptap/pm/model'
 import { AllSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import type { TabSelection } from '../types'
 import {
@@ -19,8 +20,11 @@ import {
 export interface TiptapEditorHandle {
   /** 取 editor 实例，供父组件做 TOC 订阅等 */
   getEditor: () => Editor | null
-  /** 程序化载入内容（切换标签 / 外部重载）：不触发 onUpdate，撤销栈从零开始 */
-  loadContent: (md: string, selection?: TabSelection | null) => void
+  /**
+   * 程序化载入内容（切换标签 / 外部重载）：不触发 onUpdate，撤销栈从零开始。
+   * 返回载入结果；failed 时编辑器为空白文档，不会残留别的标签的正文。
+   */
+  loadContent: (md: string, selection?: TabSelection | null) => LoadResult
   /** 当前选区快照（绝对偏移），供切走标签时保存 */
   getSelection: () => TabSelection | null
 }
@@ -30,32 +34,93 @@ export interface TiptapEditorHandle {
  * Tiptap v3 签名为 setContent(content, { contentType, emitUpdate })：
  * Markdown 扩展只有显式传 contentType='markdown' 才会走 Markdown 解析，否则字符串按 HTML 处理。
  */
-function replaceDocContent(ed: Editor, md: string) {
-  if (md.trim() === '') {
-    // 空内容用空段落兜底，否则会得到无段落的空 doc，导致无法点击 / 输入
-    ed.commands.setContent('<p></p>', { emitUpdate: false })
-  } else {
-    ed.commands.setContent(md, { contentType: 'markdown', emitUpdate: false })
+/** 程序化载入的结果：ok = 完整载入；degraded = 部分内容无法解析、已按宽松方式载入其余部分；failed = 画布已清空 */
+type LoadResult = 'ok' | 'degraded' | 'failed'
+
+/**
+ * 宽松载入前清洗 Markdown 解析出的 JSON：自底向上丢掉 schema 不认识的节点、所在位置不允许的子节点，
+ * 以及结构仍不合法的节点（例如独立成段的图片会被解析成直接挂在 doc 下的文本节点）。
+ * 不清洗的话编辑器会持有 doc.check() 不通过的文档，光标与输入行为不可预期。
+ */
+function sanitizeParsedJson(schema: Schema, json: unknown): PMNode | null {
+  if (!json || typeof json !== 'object') return null
+  const data = json as {
+    type?: string
+    attrs?: Record<string, unknown>
+    text?: string
+    marks?: { type?: string; attrs?: Record<string, unknown> }[]
+    content?: unknown[]
+  }
+  if (data.type === 'text') {
+    const marks = (data.marks ?? [])
+      .map((mark) => schema.marks[mark.type ?? '']?.create(mark.attrs))
+      .filter((mark): mark is Mark => mark !== undefined)
+    return schema.text(data.text ?? '', marks)
+  }
+  const type = schema.nodes[data.type ?? '']
+  if (!type) return null
+  let match = type.contentMatch
+  const kept: PMNode[] = []
+  for (const childJson of data.content ?? []) {
+    const child = sanitizeParsedJson(schema, childJson)
+    const next = child ? match.matchType(child.type) : null
+    if (!child || !next) continue
+    match = next
+    kept.push(child)
+  }
+  try {
+    const node = type.create(data.attrs, Fragment.fromArray(kept))
+    node.check()
+    return node
+  } catch {
+    return null
   }
 }
 
+function replaceDocContent(ed: Editor, md: string): LoadResult {
+  if (md.trim() === '') {
+    // 空内容用空段落兜底，否则会得到无段落的空 doc，导致无法点击 / 输入
+    ed.commands.setContent('<p></p>', { emitUpdate: false })
+    return 'ok'
+  }
+  // 开启内容校验后，setContent 遇到不合法内容会抛出异常（内容保持不变），
+  // 必须单独捕获，否则会跳过下面的宽松载入
+  let strictOk = false
+  try {
+    strictOk = ed.commands.setContent(md, { contentType: 'markdown', emitUpdate: false })
+  } catch {
+    // 严格校验未通过
+  }
+  if (strictOk) return 'ok'
+  try {
+    // 严格校验未通过：退回宽松载入，能显示的内容尽量显示；被丢弃的语法由调用方提示用户并暂停自动保存，
+    // 避免把被丢弃的内容写回原文件。载入前先清洗解析结果，保证交给编辑器的是结构合法的文档
+    const json = ed.markdown.parse(md) as { content?: unknown[] }
+    const nodes = (Array.isArray(json.content) ? json.content : [])
+      .map((item) => sanitizeParsedJson(ed.schema, item))
+      .filter((node): node is PMNode => node !== null)
+    const content = nodes.length > 0 ? Fragment.fromArray(nodes) : ed.schema.nodes.paragraph.create()
+    if (ed.commands.setContent(content, { contentType: 'json', emitUpdate: false })) {
+      return 'degraded'
+    }
+  } catch {
+    // 宽松载入也失败：按 failed 处理
+  }
+  return 'failed'
+}
+
 /**
- * 清空撤销栈：setContent 不会重置 history，不清的话切回标签后 Ctrl+Z 会把上一个标签的文档
- * 撤销回来（并被自动保存写进当前文件）。实现方式是向 history 插件写入一份空历史状态。
- * 通过状态结构（done / undo 两个分支数组）定位 history 插件，失败时静默（仅丢失「栈清零」这一保证）。
+ * 清空撤销 / 重做历史。setContent 不会重置 history：不清的话切换标签后按 Ctrl+Z，会把上一篇文档
+ * 「撤销」进当前标签，再被自动保存写进当前文件。
+ * 实现方式：向 history 插件写入一份空的 historyState（prosemirror-history 的既定接口）。
+ * 必须按插件 key 精确定位；早期版本按状态结构猜插件（done 是 Branch 而非数组），从未命中，
+ * 撤销栈实际上一直没清。
  */
 function resetUndoHistory(ed: Editor) {
   try {
-    const state = ed.state
-    const plugin = state.plugins.find((p) => {
-      const s = p.getState(state) as { done?: unknown; undo?: unknown } | null | undefined
-      return (
-        s !== null &&
-        typeof s === 'object' &&
-        Array.isArray((s as { done?: unknown }).done) &&
-        Array.isArray((s as { undo?: unknown }).undo)
-      )
-    })
+    const { state } = ed
+    // 'history$' 是 prosemirror-history（StarterKit 的 UndoRedo 所用）插件的固定 key
+    const plugin = state.plugins.find((item) => item.key === 'history$')
     if (!plugin) return
     const history = plugin.getState(state) as
       | (Record<string, unknown> & { done: { constructor: { empty: unknown } } })
@@ -63,7 +128,7 @@ function resetUndoHistory(ed: Editor) {
     const emptyBranch = history?.done?.constructor?.empty
     if (!history || !emptyBranch) return
     const HistoryState = Object.getPrototypeOf(history).constructor
-    const tr = ed.state.tr.setMeta(plugin, {
+    const tr = state.tr.setMeta(plugin, {
       historyState: new HistoryState(emptyBranch, emptyBranch, null, 0, -1, false),
     })
     tr.setMeta('preventUpdate', true)
@@ -94,19 +159,26 @@ function resolveSelection(doc: PMDoc, saved: TabSelection): Selection {
 }
 
 interface Props {
-  /** 仅在编辑器实例首次挂载时生效；之后的内容切换由父组件调用 loadContent */
+  /**
+   * 仅在编辑器实例首次挂载时生效；之后的内容切换由父组件调用 loadContent。
+   * 必须是编辑器能完整解析的内容：含不支持语法时请传空并改用 loadContent，
+   * 否则 Tiptap 对不合法初始内容的内置回退会留下结构非法的文档
+   */
   initialContent: string
   /** 编辑器实例就绪时回调（每次新建 editor 都会触发，标签切换不会） */
   onReady: (editor: Editor) => void
   /** 用户输入导致内容变更时回调，传入当前 Markdown 字符串；程序化载入不触发 */
   onChange: (md: string) => void
+  /** 初始内容未通过编辑器校验时回调（程序化载入的结果由 loadContent 返回值表达），由父组件提示用户 */
+  onLoadError: (message: string) => void
 }
 
 /**
  * 扩展配置严格对齐 Tiptap v3 官方 Markdown Demo 的组合方式：
  * StarterKit 负责所有基础 node / mark / inputRule / keyboardShortcut，
  * Markdown 仅负责 parseMarkdown / renderMarkdown 能力（不覆盖输入规则），
- * TableKit 一次性注入 Table + TableRow + TableCell + TableHeader。
+ * TableKit 一次性注入 Table + TableRow + TableCell + TableHeader，
+ * TaskList / TaskItem 来自官方 extension-list，提供 `- [ ]` 任务列表的解析与渲染。
  */
 const extensions = [
   StarterKit.configure({
@@ -117,6 +189,8 @@ const extensions = [
   TableKit.configure({
     table: { resizable: true },
   }),
+  TaskList,
+  TaskItem.configure({ nested: true }),
 ]
 
 // ==========================================================================
@@ -174,6 +248,38 @@ function cellSelectionToMatrix(sel: CellSelection): TableMatrix {
   return rows
 }
 
+/**
+ * 程序化载入：不触发 onUpdate（否则会被当成用户输入而置 dirty），撤销栈从零开始。
+ * 返回载入结果；failed 时编辑器为空白文档，不会残留别的标签的正文。
+ */
+function loadIntoEditor(ed: Editor, md: string, selection?: TabSelection | null): LoadResult {
+  programmaticLoadSet.add(ed)
+  let result: LoadResult
+  try {
+    result = replaceDocContent(ed, md)
+  } finally {
+    programmaticLoadSet.delete(ed)
+  }
+  if (result === 'failed') {
+    // 载入失败：清空画布，避免画布上残留的上一篇正文被当成当前标签内容写回磁盘
+    ed.commands.setContent('<p></p>', { emitUpdate: false })
+  }
+  resetUndoHistory(ed)
+  if (result === 'ok' && selection) {
+    try {
+      const next = resolveSelection(ed.state.doc, selection)
+      // preventUpdate：选区恢复不是用户输入，不能触发 onUpdate
+      ed.view.dispatch(ed.state.tr.setSelection(next).setMeta('preventUpdate', true))
+    } catch {
+      // 选区恢复失败不影响内容，光标停在文档开头即可
+    }
+  }
+  return result
+}
+
+/** 正在程序化载入的编辑器实例：此期间的 contentError 由载入返回值表达，不再经 onLoadError 上报 */
+const programmaticLoadSet = new WeakSet<Editor>()
+
 /** 同时向系统剪贴板写入干净的 text/plain (TSV) 与极简 text/html (<table>)。 */
 async function writeClipboard(matrix: TableMatrix, headerRow: boolean): Promise<boolean> {
   const tsv = matrixToTsv(matrix)
@@ -192,7 +298,7 @@ async function writeClipboard(matrix: TableMatrix, headerRow: boolean): Promise<
 }
 
 export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function TiptapEditor(
-  { initialContent, onReady, onChange },
+  { initialContent, onReady, onChange, onLoadError },
   ref,
 ) {
   // 实例常驻、不随标签切换重建，因此初始内容只在首次渲染取一次；之后的切换全部走 loadContent
@@ -209,6 +315,13 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
     // 空内容用一个空段落兜底，否则 Markdown 解析空串会得到无段落的空 doc，导致无法点击/输入
     content: isEmpty ? '<p></p>' : initialMd,
     contentType: isEmpty ? 'html' : 'markdown',
+    // 内容校验：不合法的内容不再被静默丢弃，统一交由 onLoadError 提示
+    enableContentCheck: true,
+    onContentError: ({ editor: source, error }) => {
+      // 程序化载入期间的结果由其返回值表达，不重复上报
+      if (programmaticLoadSet.has(source)) return
+      onLoadError(error instanceof Error ? error.message : String(error))
+    },
     editorProps: {
       // 粘贴拦截：来自 Excel 的 HTML <table> 或 \t TSV 先清洗成干净表格再插入
       handlePaste: (_view, event) => {
@@ -239,11 +352,11 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
         },
       },
     },
-    onCreate: ({ editor }) => {
+    onCreate: ({ editor: instance }) => {
       // 注意：这里不回调 onChange。程序化载入 / 初始化不算用户输入，dirty 由真实 update 显式置位
       // 也不要把实例存进 ref：StrictMode 下会创建两个实例，被丢弃实例的 create 事件反而后触发，
       // ref 会指向已销毁的实例。统一使用 useEditor 的返回值。
-      onReady(editor)
+      onReady(instance)
     },
     onUpdate: ({ editor }) => {
       onChange(editor.getMarkdown())
@@ -264,19 +377,10 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
     },
     loadContent(md: string, selection?: TabSelection | null) {
       const ed = editor
-      if (!ed || ed.isDestroyed) return
-      replaceDocContent(ed, md)
-      resetUndoHistory(ed)
-      if (selection) {
-        try {
-          const next = resolveSelection(ed.state.doc, selection)
-          // preventUpdate：选区恢复不是用户输入，不能触发 onUpdate
-          ed.view.dispatch(ed.state.tr.setSelection(next).setMeta('preventUpdate', true))
-        } catch {
-          // 选区恢复失败不影响内容，光标停在文档开头即可
-        }
-      }
+      if (!ed || ed.isDestroyed) return 'failed'
+      const result = loadIntoEditor(ed, md, selection)
       updateTableButton(ed)
+      return result
     },
     getSelection() {
       const ed = editor

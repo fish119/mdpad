@@ -1,5 +1,8 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -9,7 +12,7 @@ pub struct Workspace {
     pub name: String,
 }
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 struct AppConfig {
     #[serde(default)]
     workspaces: Vec<Workspace>,
@@ -23,12 +26,17 @@ struct AppConfig {
     /// 上次的当前标签路径；冷启动无传参时定位到该标签。
     #[serde(default)]
     active_tab_path: Option<String>,
+    /// v1.0.1 遗留字段：仅用于读取旧配置，启动时迁移为单个活动标签后不再写回。
+    #[serde(default, skip_serializing)]
+    last_open_file: Option<String>,
 }
 
 /// 重启恢复用的标签记录：只存路径与标题，不存内容。
 #[derive(Serialize, Deserialize, Clone)]
 pub struct OpenTab {
     pub path: String,
+    /// 兼容缺少 title 的旧配置：为空时由 `get_open_tabs` 按文件名补齐。
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub active: bool,
@@ -67,22 +75,148 @@ const IGNORED_DIRS: &[&str] = &[
     "venv",
 ];
 
-fn load_config() -> Result<AppConfig, String> {
+/// 配置访问串行化：所有「读取 → 修改 → 写回」都在同一把锁内完成，避免并发调用互相覆盖。
+static CONFIG_LOCK: Mutex<()> = Mutex::new(());
+
+/// config.json 与备份均无法解析时置位：此后拒绝一切配置写入，防止默认空配置覆盖原文件。
+static CONFIG_WRITE_LOCKED: AtomicBool = AtomicBool::new(false);
+
+fn config_paths() -> Result<(PathBuf, PathBuf), String> {
     let path = crate::config_path().map_err(|e| e.to_string())?;
+    let backup = PathBuf::from(&path).with_extension("json.bak");
+    Ok((path, backup))
+}
+
+/// 仅解析指定文件，不做任何恢复。文件不存在返回 `None`（视为全新配置）。
+fn try_parse_config(path: &Path) -> Result<Option<AppConfig>, String> {
     if !path.exists() {
-        return Ok(AppConfig::default());
+        return Ok(None);
     }
-    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&content).map_err(|e| e.to_string())
+    let content = fs::read_to_string(path).map_err(|e| format!("{}：{e}", path.display()))?;
+    serde_json::from_str(&content)
+        .map(Some)
+        .map_err(|e| format!("{}：{e}", path.display()))
+}
+
+/// 读取配置。主文件损坏时优先用 `config.json.bak` 恢复；两者都不可用时返回可读错误并锁定写入，
+/// 绝不退回默认配置后把原文件覆盖掉。
+fn load_config() -> Result<AppConfig, String> {
+    let (path, backup) = config_paths()?;
+    match try_parse_config(&path) {
+        Ok(Some(config)) => Ok(migrate_config(config)),
+        Ok(None) => Ok(try_parse_config(&backup)
+            .ok()
+            .flatten()
+            .map(migrate_config)
+            .unwrap_or_default()),
+        Err(primary_error) => match try_parse_config(&backup).ok().flatten() {
+            Some(recovered) => {
+                // 保留损坏现场，再用备份内容重建主文件；重建失败同样进入写保护。
+                let corrupt = PathBuf::from(&path).with_extension("json.corrupt");
+                let _ = fs::copy(&path, &corrupt);
+                let content = serde_json::to_string_pretty(&recovered).map_err(|e| e.to_string())?;
+                if let Err(e) = atomic_write(&path, &content) {
+                    CONFIG_WRITE_LOCKED.store(true, Ordering::SeqCst);
+                    return Err(format!(
+                        "配置文件 {} 已损坏（{primary_error}），且备份恢复失败：{e}。为避免覆盖原有数据，本次运行已锁定配置写入，请修复后重新启动。",
+                        path.display()
+                    ));
+                }
+                Ok(migrate_config(recovered))
+            }
+            None => {
+                CONFIG_WRITE_LOCKED.store(true, Ordering::SeqCst);
+                Err(format!(
+                    "配置文件 {} 已损坏且备份不可用：{primary_error}。为避免覆盖原有数据，本次运行已锁定配置写入，请修复或移走该文件后重新启动。",
+                    path.display()
+                ))
+            }
+        },
+    }
+}
+
+/// 兼容 v1.0.1 配置：没有标签列表时，把旧的 `last_open_file` 迁移为单个活动标签。
+fn migrate_config(mut config: AppConfig) -> AppConfig {
+    if config.open_tabs.is_empty() {
+        if let Some(path) = config
+            .last_open_file
+            .take()
+            .filter(|path| !path.trim().is_empty())
+        {
+            if config.active_tab_path.is_none() {
+                config.active_tab_path = Some(path.clone());
+            }
+            config.open_tabs.push(OpenTab {
+                path,
+                title: String::new(),
+                active: true,
+            });
+        }
+    }
+    config
 }
 
 fn save_config(config: &AppConfig) -> Result<(), String> {
-    let path = crate::config_path().map_err(|e| e.to_string())?;
+    if CONFIG_WRITE_LOCKED.load(Ordering::SeqCst) {
+        return Err("配置文件已损坏，本次运行已锁定配置写入".into());
+    }
+    let (path, backup) = config_paths()?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let content = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
-    fs::write(&path, content).map_err(|e| e.to_string())
+    // 备胎：写入前留存当前配置；首次生成（尚无备份）时用新内容补一份。
+    if path.exists() {
+        let _ = fs::copy(&path, &backup);
+    }
+    atomic_write(&path, &content)?;
+    if !backup.exists() {
+        let _ = fs::copy(&path, &backup);
+    }
+    Ok(())
+}
+
+/// 持锁读取配置。
+fn with_config<T>(read: impl FnOnce(&AppConfig) -> T) -> Result<T, String> {
+    let _guard = CONFIG_LOCK.lock().map_err(|_| "配置锁不可用")?;
+    let config = load_config()?;
+    Ok(read(&config))
+}
+
+/// 持锁完成「读取 → 修改 → 写回」，读与写之间不会被其它配置操作插入。
+fn update_config<T>(mutate: impl FnOnce(&mut AppConfig) -> T) -> Result<T, String> {
+    let _guard = CONFIG_LOCK.lock().map_err(|_| "配置锁不可用")?;
+    let mut config = load_config()?;
+    let output = mutate(&mut config);
+    save_config(&config)?;
+    Ok(output)
+}
+
+/// 原子写入：先写同目录临时文件并落盘，再 rename 替换目标，避免写一半崩溃留下残缺文件。
+fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().ok_or("无效路径")?.to_string_lossy();
+    // 临时文件必须与目标同目录（同一卷 rename 才是原子替换）；以 . 开头，不会出现在目录树里。
+    let temp = path.with_file_name(format!(
+        ".mdpad-{}.{}.{}.tmp",
+        name,
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+
+    let result = write_synced(&temp, content).and_then(|()| fs::rename(&temp, path));
+    if result.is_err() {
+        // 只清理本次自己创建的临时文件，不涉及任何用户数据。
+        let _ = fs::remove_file(&temp);
+    }
+    result.map_err(|e| e.to_string())
+}
+
+fn write_synced(path: &Path, content: &str) -> std::io::Result<()> {
+    let mut file = fs::File::create(path)?;
+    file.write_all(content.as_bytes())?;
+    file.flush()?;
+    file.sync_all()
 }
 
 fn normalize_path(path: &str) -> String {
@@ -110,7 +244,7 @@ fn folder_name(path: &str) -> String {
 
 #[tauri::command]
 pub fn list_workspaces() -> Result<Vec<Workspace>, String> {
-    Ok(load_config()?.workspaces)
+    with_config(|config| config.workspaces.clone())
 }
 
 #[tauri::command]
@@ -124,26 +258,28 @@ pub fn add_workspace(path: String, app: tauri::AppHandle) -> Result<Vec<Workspac
         return Err("所选路径不是文件夹".into());
     }
 
-    let mut config = load_config()?;
-    let exists = config.workspaces.iter().any(|w| paths_equal(&w.path, &path));
-    if !exists {
-        let name = folder_name(&path);
-        config.workspaces.push(Workspace { path, name });
-        save_config(&config)?;
-    }
+    let workspaces = update_config(|config| {
+        let exists = config.workspaces.iter().any(|w| paths_equal(&w.path, &path));
+        if !exists {
+            let name = folder_name(&path);
+            config.workspaces.push(Workspace { path, name });
+        }
+        config.workspaces.clone()
+    })?;
     // 工作区列表变化 → 重建文件监听
-    crate::watcher::reconfigure_watcher(&app, &config.workspaces);
-    Ok(config.workspaces)
+    crate::watcher::reconfigure_watcher(&app, &workspaces);
+    Ok(workspaces)
 }
 
 #[tauri::command]
 pub fn remove_workspace(path: String, app: tauri::AppHandle) -> Result<Vec<Workspace>, String> {
-    let mut config = load_config()?;
-    config.workspaces.retain(|w| !paths_equal(&w.path, &path));
-    save_config(&config)?;
+    let workspaces = update_config(|config| {
+        config.workspaces.retain(|w| !paths_equal(&w.path, &path));
+        config.workspaces.clone()
+    })?;
     // 工作区列表变化 → 重建文件监听
-    crate::watcher::reconfigure_watcher(&app, &config.workspaces);
-    Ok(config.workspaces)
+    crate::watcher::reconfigure_watcher(&app, &workspaces);
+    Ok(workspaces)
 }
 
 // ---------------------------------------------------------------------------
@@ -182,7 +318,7 @@ pub fn list_system_fonts() -> Result<Vec<String>, String> {
 
 #[tauri::command]
 pub fn get_editor_font_family() -> Result<Option<String>, String> {
-    Ok(load_config()?.editor_font_family)
+    Ok(with_config(|config| config.editor_font_family.clone())?)
 }
 
 #[tauri::command]
@@ -190,9 +326,9 @@ pub fn set_editor_font_family(font_family: Option<String>) -> Result<Option<Stri
     let font_family = font_family
         .map(|family| family.trim().to_string())
         .filter(|family| !family.is_empty());
-    let mut config = load_config()?;
-    config.editor_font_family = font_family.clone();
-    save_config(&config)?;
+    update_config(|config| {
+        config.editor_font_family = font_family.clone();
+    })?;
     Ok(font_family)
 }
 
@@ -201,15 +337,15 @@ const CONTENT_WIDTH_MAX: u8 = 100;
 
 #[tauri::command]
 pub fn get_editor_content_width_percent() -> Result<Option<u8>, String> {
-    Ok(load_config()?.editor_content_width_percent)
+    with_config(|config| config.editor_content_width_percent)
 }
 
 #[tauri::command]
 pub fn set_editor_content_width_percent(percent: u8) -> Result<u8, String> {
     let percent = percent.clamp(CONTENT_WIDTH_MIN, CONTENT_WIDTH_MAX);
-    let mut config = load_config()?;
-    config.editor_content_width_percent = Some(percent);
-    save_config(&config)?;
+    update_config(|config| {
+        config.editor_content_width_percent = Some(percent);
+    })?;
     Ok(percent)
 }
 
@@ -220,7 +356,7 @@ pub fn set_editor_content_width_percent(percent: u8) -> Result<u8, String> {
 /// 读取标签列表：逐个做 `is_file` 校验，文件已被删除 / 移动的跳过并计数。
 #[tauri::command]
 pub fn get_open_tabs() -> Result<OpenTabsSnapshot, String> {
-    let config = load_config()?;
+    let config = with_config(|config| config.clone())?;
     let mut tabs = Vec::new();
     let mut skipped = 0usize;
     for tab in config.open_tabs {
@@ -255,22 +391,22 @@ pub fn set_open_tabs(
     tabs: Vec<OpenTab>,
     active_tab_path: Option<String>,
 ) -> Result<(), String> {
-    let mut config = load_config()?;
-    let mut seen: Vec<String> = Vec::new();
-    config.open_tabs = tabs
-        .into_iter()
-        .filter(|tab| !tab.path.trim().is_empty())
-        .filter(|tab| {
-            if seen.iter().any(|p| paths_equal(p, &tab.path)) {
-                false
-            } else {
-                seen.push(tab.path.clone());
-                true
-            }
-        })
-        .collect();
-    config.active_tab_path = active_tab_path.filter(|p| !p.trim().is_empty());
-    save_config(&config)
+    update_config(|config| {
+        let mut seen: Vec<String> = Vec::new();
+        config.open_tabs = tabs
+            .into_iter()
+            .filter(|tab| !tab.path.trim().is_empty())
+            .filter(|tab| {
+                if seen.iter().any(|p| paths_equal(p, &tab.path)) {
+                    false
+                } else {
+                    seen.push(tab.path.clone());
+                    true
+                }
+            })
+            .collect();
+        config.active_tab_path = active_tab_path.filter(|p| !p.trim().is_empty());
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -406,29 +542,43 @@ pub fn move_entry(from: String, to_dir: String) -> Result<(), String> {
     let name = from_path.file_name().ok_or("无效源路径")?;
     let to_path = PathBuf::from(&to_dir).join(name);
 
-    if from_path == to_path {
+    if path_compare_key(&from_path) == path_compare_key(&to_path) {
         return Ok(());
     }
     if to_path.exists() {
         return Err("目标位置已存在同名项".into());
     }
-    if Path::new(&to_dir).starts_with(&from_path) {
+    // 目标可能经符号链接 / 目录联接指回源目录内部：按归一化后的物理路径比较，不能只看字面前缀。
+    if path_compare_key(Path::new(&to_dir)).starts_with(&path_compare_key(&from_path)) {
         return Err("不能移动到自身或其子目录".into());
     }
 
     match fs::rename(&from_path, &to_path) {
         Ok(_) => Ok(()),
-        Err(_) => {
-            // 跨盘符移动：先复制再清理源。
-            copy_recursive(&from_path, &to_path)?;
-            if from_path.is_dir() {
-                fs::remove_dir_all(&from_path).map_err(|e| e.to_string())?;
-            } else {
-                fs::remove_file(&from_path).map_err(|e| e.to_string())?;
+        // 仅跨卷（源与目标不在同一磁盘）才回退为「复制 + 源项进回收站」；其余错误原样返回。
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            if let Err(copy_error) = copy_recursive(&from_path, &to_path) {
+                // 清理本次复制产生的残缺副本，不留半成品。
+                let _ = trash::delete(&to_path);
+                return Err(copy_error);
             }
-            Ok(())
+            // 源路径是用户数据：必须移入回收站，严禁物理删除。
+            trash::delete(&from_path)
+                .map_err(|e| format!("已复制到目标位置，但源项移入回收站失败：{e}"))
         }
+        Err(e) => Err(e.to_string()),
     }
+}
+
+/// 路径比较键：优先取物理路径（解析符号链接并统一大小写），失败时退回字面路径；
+/// 统一小写并以分隔符结尾，保证 `starts_with` 按路径段比较（`E:\A` 不会匹配 `E:\AB`）。
+fn path_compare_key(path: &Path) -> String {
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut key = resolved.to_string_lossy().replace('/', "\\").to_lowercase();
+    if !key.ends_with('\\') {
+        key.push('\\');
+    }
+    key
 }
 
 fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
@@ -467,6 +617,16 @@ pub fn read_file(path: String) -> Result<String, String> {
     fs::read_to_string(p).map_err(|e| e.to_string())
 }
 
+/// 目标是否已存在（另存为补 `.md` 后缀后，保存对话框自带的覆盖确认覆盖不到这种情况）。
+#[tauri::command]
+pub fn path_exists(path: String) -> Result<bool, String> {
+    match fs::metadata(&path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 #[tauri::command]
 pub fn write_file(
     path: String,
@@ -479,5 +639,18 @@ pub fn write_file(
     if let Some(parent) = p.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    fs::write(p, content).map_err(|e| e.to_string())
+    atomic_write(p, &content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_compare_key;
+    use std::path::Path;
+
+    #[test]
+    fn compare_key_ignores_case_and_respects_path_segments() {
+        let source = path_compare_key(Path::new(r"E:\Notes\A"));
+        assert!(path_compare_key(Path::new(r"e:\notes\a\B")).starts_with(&source));
+        assert!(!path_compare_key(Path::new(r"E:\Notes\AB")).starts_with(&source));
+    }
 }

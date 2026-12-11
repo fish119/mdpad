@@ -96,7 +96,7 @@ pub fn reconfigure_watcher(app: &AppHandle, workspaces: &[Workspace]) {
 
 /// 处理单条 notify 事件，按需向前端发射：
 /// - `fs://tree-changed`：工作区内有文件/文件夹被新增、删除或重命名 → 前端刷新目录树。
-/// - `fs://path-removed`：某路径被删除（文件或目录）→ 前端关闭其下所有标签；若为工作区根目录则移除工作区。
+/// - `fs://path-removed`：某路径被删除（文件或目录，且非本应用写盘产生的替换事件）→ 前端关闭其下所有标签；若为工作区根目录则移除工作区。
 /// - `fs://file-changed`：某个 `.md` 文件内容被外部修改（且非自身写盘）→ 前端按需重载/提示。
 fn handle_event(app: &AppHandle, res: Result<Event, notify::Error>) {
     let Ok(event) = res else {
@@ -124,7 +124,9 @@ fn handle_event(app: &AppHandle, res: Result<Event, notify::Error>) {
         if is_tree_event {
             tree_changed = true;
         }
-        if is_remove_event {
+        // 写盘采用「临时文件 + rename 替换」，rename 会让 notify 对目标文件发出 Remove 事件。
+        // 它来自本应用自身写盘而非用户删除，必须与 Modify 一样抑制，否则刚保存的标签会被立即关闭
+        if is_remove_event && !is_recent_self_write(&state, &path_str) {
             let _ = app.emit("fs://path-removed", &path_str);
         }
         // 仅关心 .md 文件的内容修改；非 .md（临时文件等）忽略
