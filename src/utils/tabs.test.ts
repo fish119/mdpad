@@ -6,7 +6,6 @@ import {
   createDraftTab,
   createFileTab,
   isUnder,
-  openOrFocusTab,
   restoreTabs,
   retargetTabs,
   samePath,
@@ -42,8 +41,9 @@ describe('samePath', () => {
   })
 
   it('显示用的原始大小写不被改动', () => {
-    const tabs = openOrFocusTab([], 'E:\\Docs\\A.MD', 'A.MD', 'x').tabs
-    expect(tabs[0]?.path).toBe('E:\\Docs\\A.MD')
+    const tab = createFileTab('E:\\Docs\\A.MD', 'A.MD', 'x')
+    expect(tab.path).toBe('E:\\Docs\\A.MD')
+    expect(tab.title).toBe('A.MD')
   })
 })
 
@@ -56,33 +56,6 @@ describe('isUnder', () => {
 
   it('前缀相同的不同目录不算', () => {
     expect(isUnder('E:\\docs', 'E:\\docs2\\a.md')).toBe(false)
-  })
-})
-
-describe('openOrFocusTab', () => {
-  it('未打开的文件追加为新标签', () => {
-    const result = openOrFocusTab([], 'E:\\a.md', 'a.md', 'hello')
-    expect(result.opened).toBe(true)
-    expect(result.tabs).toHaveLength(1)
-    expect(result.tab.path).toBe('E:\\a.md')
-    expect(result.tab.lastSavedContent).toBe('hello')
-    expect(result.tab.dirty).toBe(false)
-  })
-
-  it('已打开的文件（忽略大小写与分隔符）只聚焦，不重复追加', () => {
-    const first = openOrFocusTab([], 'E:\\a.md', 'a.md', 'hello').tabs
-    const again = openOrFocusTab(first, 'e:/A.MD', 'A.MD', 'changed')
-    expect(again.opened).toBe(false)
-    expect(again.tabs).toBe(first)
-    expect(again.tabs).toHaveLength(1)
-    expect(again.tab.lastSavedContent).toBe('hello')
-  })
-
-  it('草稿允许同时存在多个', () => {
-    const first = openOrFocusTab([], 'E:\\a.md', 'a.md', 'hello').tabs
-    const withDraft = [...first, createDraftTab(), createDraftTab()]
-    expect(withDraft).toHaveLength(3)
-    expect(withDraft.filter((t) => t.path === null)).toHaveLength(2)
   })
 })
 

@@ -49,6 +49,8 @@ import {
   toOpenTabRecords,
 } from './utils/tabs'
 import { detectSourceFormat, detectUnsupportedMarkdown, normalizeLineEndings, restoreSourceFormat } from './utils/markdownGuard'
+import { useTabs } from './hooks/useTabs'
+import { useSavePipeline } from './hooks/useSavePipeline'
 
 // 编辑器依赖最重，拆成独立 chunk；先显示三栏框架，再异步挂载编辑器。
 const TiptapEditor = lazy(() =>
@@ -160,45 +162,24 @@ export default function App() {
   const [trees, setTrees] = useState<Record<string, TreeNode[]>>({})
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
-  // ---------------- 标签状态 ----------------
-  /** 标签列表（参与渲染的元数据；正文内容放 contentRef，避免逐键重渲染整个组件） */
-  const [tabs, setTabsState] = useState<Tab[]>([])
-  const [activeTabId, setActiveTabIdState] = useState<string | null>(null)
-  /** tabs / activeTabId 的同步镜像：事件回调与异步流程里读最新值，避免闭包陈旧 */
-  const tabsRef = useRef<Tab[]>([])
-  const activeTabIdRef = useRef<string | null>(null)
-  /** tabId -> 当前 Markdown。每次输入都会变，所以只放 ref，不进 state */
-  const contentRef = useRef(new Map<string, string>())
-  /** tabId -> 编辑次数。保存写盘前后比对，判断写盘期间是否有新输入（不靠 Markdown 字符串比较） */
-  const editVersionRef = useRef(new Map<string, number>())
+  // ---------------- 标签状态（状态流收拢在 useTabs） ----------------
+  const {
+    tabs,
+    activeTabId,
+    tabsRef,
+    activeTabIdRef,
+    contentRef,
+    editVersionRef,
+    commitTabs,
+    setActiveTabId,
+    getTab,
+    findTabByPath,
+    updateTab,
+  } = useTabs()
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null
   /** 当前标签的磁盘路径；null 表示草稿或空态 */
   const currentPath = activeTab?.path ?? null
   const dirty = activeTab?.dirty ?? false
-
-  function commitTabs(next: Tab[]) {
-    tabsRef.current = next
-    setTabsState(next)
-  }
-
-  function setActiveTabId(id: string | null) {
-    activeTabIdRef.current = id
-    setActiveTabIdState(id)
-  }
-
-  function getTab(id: string | null): Tab | undefined {
-    if (id === null) return undefined
-    return tabsRef.current.find((t) => t.id === id)
-  }
-
-  function findTabByPath(path: string): Tab | undefined {
-    return tabsRef.current.find((t) => t.path !== null && samePath(t.path, path))
-  }
-
-  function updateTab(id: string, patch: Partial<Tab>) {
-    if (!tabsRef.current.some((t) => t.id === id)) return
-    commitTabs(tabsRef.current.map((t) => (t.id === id ? { ...t, ...patch } : t)))
-  }
 
   // ---------------- UI 状态 ----------------
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
@@ -258,15 +239,23 @@ export default function App() {
   const editorRef = useRef<TiptapEditorHandle | null>(null)
   /** 编辑画布的滚动容器：切标签时记忆 / 恢复每个标签的滚动位置 */
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  /** 编辑器当前已载入的 { tabId, md }：避免同一份内容重复 setContent */
-  const loadedRef = useRef<{ tabId: string; md: string } | null>(null)
-  /** 唯一的待保存任务（500ms 防抖）。全局单 timer：当前实现下不会同时有两个标签在编辑 */
-  const saveTimerRef = useRef<{ tabId: string; timer: number } | null>(null)
+  /** 编辑器当前已载入的标签 id：切标签 / 显式重载（needsReload 语义）时据此决定是否 loadContent */
+  const loadedTabIdRef = useRef<string | null>(null)
   const guardResolveRef = useRef<((action: SaveGuardAction) => void) | null>(null)
   const exitGuardResolveRef = useRef<((action: ExitGuardAction) => void) | null>(null)
   const exitBusyRef = useRef(false)
   const noticeTimerRef = useRef<number | null>(null)
   const promptResolveRef = useRef<((choice: PromptChoice) => void) | null>(null)
+
+  // ---------------- 保存管线（防抖 / 在飞写盘 / 写入版本号收拢在 useSavePipeline） ----------------
+  const savePipeline = useSavePipeline({
+    getTab,
+    updateTab,
+    contentRef,
+    editVersionRef,
+    setError,
+  })
+  const { scheduleSave, cancelPendingSave, flushPendingSave, saveTab, waitForPendingWritesFor } = savePipeline
 
   /** 弹出通用确认 / 提示弹窗；同一时刻只保留一个，后弹出的会取消先前的（按 cancel 结算） */
   function openPrompt(title: string, message: string, options: Partial<PromptState> = {}) {
@@ -286,7 +275,9 @@ export default function App() {
 
   // 监听回调只在挂载时订阅一次，用 ref 读取最新状态，避免闭包陈旧
   const workspacesRef = useRef<Workspace[]>(workspaces)
-  workspacesRef.current = workspaces
+  useEffect(() => {
+    workspacesRef.current = workspaces
+  })
   const externalPromptRef = useRef<ExternalPromptState | null>(null)
 
   /** 同一时刻只保留一个外部变更提示 */
@@ -380,11 +371,20 @@ export default function App() {
         const restored = await restoreTabs(snapshot.tabs, snapshot.activeTabPath, readFile)
         skipped = snapshot.skipped + restored.skipped
         if (restored.tabs.length > 0) {
-          for (const tab of restored.tabs) {
+          // S1：恢复期间用户可能已抢先打开标签，按规范路径去重后再合并；
+          // 是否已抢先操作必须在合并前判定，合并后的列表天然非空
+          const userActedFirst = tabsRef.current.length > 0 || activeTabIdRef.current !== null
+          const fresh = restored.tabs.filter((tab) => tab.path !== null && !findTabByPath(tab.path))
+          for (const tab of fresh) {
             contentRef.current.set(tab.id, tab.lastSavedContent)
           }
-          commitTabs([...tabsRef.current, ...restored.tabs])
-          setActiveTabId(restored.activeId)
+          if (fresh.length > 0) {
+            commitTabs([...tabsRef.current, ...fresh])
+          }
+          // 用户已抢先操作则不劫持当前激活态
+          if (!userActedFirst) {
+            setActiveTabId(restored.activeId)
+          }
         }
       } catch {
         // 配置不可读时按空会话启动
@@ -517,11 +517,28 @@ export default function App() {
     }
   }
 
-  /** 不经确认直接关闭所有满足条件的标签（用于文件 / 文件夹被删除） */
-  function forceCloseTabs(shouldClose: (tab: Tab) => boolean) {
-    cancelPendingSave()
+  /** 关闭所有满足条件的标签；dirty 标签先确认，返回是否真的执行了关闭（未命中视为 true） */
+  async function forceCloseTabs(
+    shouldClose: (tab: Tab) => boolean,
+    options?: { skipConfirm?: boolean },
+  ): Promise<boolean> {
     const matched = tabsRef.current.filter(shouldClose)
-    if (matched.length === 0) return
+    if (matched.length === 0) return true
+    if (!options?.skipConfirm) {
+      const dirtyMatched = matched.filter((tab) => tab.dirty)
+      if (dirtyMatched.length > 0) {
+        const names = dirtyMatched.slice(0, 3).map((tab) => `「${tab.title}」`).join('、')
+        const more = dirtyMatched.length > 3 ? ` 等 ${dirtyMatched.length} 个` : ''
+        const choice = await openPrompt(
+          '关闭未保存的标签？',
+          `${names}${more} 有未保存的修改，关闭后将丢失这些内容。`,
+          { confirmLabel: '关闭并放弃', danger: true },
+        )
+        if (choice !== 'confirm') return false
+      }
+    }
+    // S2：只精确取消命中标签的待保存任务，绝不无条件取消全局保存
+    for (const tab of matched) cancelPendingSave(tab.id)
     const result = closeTabsMatching(tabsRef.current, activeTabIdRef.current, shouldClose)
     for (const tab of matched) {
       contentRef.current.delete(tab.id)
@@ -534,20 +551,35 @@ export default function App() {
       setActiveHeadingId(null)
     }
     if (result.tabs.length === 0) enterEmptyState()
+    return true
   }
 
   function enterEmptyState() {
     setEditorReady(false)
-    loadedRef.current = null
+    loadedTabIdRef.current = null
     setTocItems([])
     setActiveHeadingId(null)
   }
 
   async function handleDelete(path: string) {
+    const shouldClose = (tab: Tab) => tab.path !== null && isUnder(path, tab.path)
+    const dirtyMatched = tabsRef.current.filter((tab) => shouldClose(tab) && tab.dirty)
+    if (dirtyMatched.length > 0) {
+      const names = dirtyMatched.slice(0, 3).map((tab) => `「${tab.title}」`).join('、')
+      const more = dirtyMatched.length > 3 ? ` 等 ${dirtyMatched.length} 个` : ''
+      const choice = await openPrompt(
+        '删除前确认',
+        `${names}${more} 有未保存的修改，删除后将连同文件一起移入回收站，未保存内容无法恢复。`,
+        { confirmLabel: '删除', danger: true },
+      )
+      if (choice !== 'confirm') return
+    }
+    // S4：等待该路径下的在飞写盘结束，避免删除后旧写盘把文件写回复活
+    await waitForPendingWritesFor(path)
     try {
       await deleteToTrash(path)
       // 必须先于刷新目录树关闭标签：否则自动保存会把已删除的文件重新写回
-      forceCloseTabs((tab) => tab.path !== null && isUnder(path, tab.path))
+      await forceCloseTabs(shouldClose, { skipConfirm: true })
       await refreshAll(workspacesRef.current)
     } catch (e) {
       setError(errMsg(e))
@@ -571,10 +603,12 @@ export default function App() {
           next.add(parent)
           return next
         })
-        await openOrFocus(createdPath)
+        queueOpenFile(createdPath)
       } else if (d.mode === 'new-folder') {
         await createFolder(d.parentPath ?? '', value)
       } else if (d.mode === 'rename') {
+        // S4：重命名前等待该路径下的在飞写盘结束，避免旧路径写盘复活文件
+        await waitForPendingWritesFor(d.targetPath ?? '')
         const newPath = await renameEntry(d.targetPath ?? '', value)
         // 同步所有匹配标签（含文件夹内文件），不能只改当前标签
         commitTabs(retargetTabs(tabsRef.current, d.targetPath ?? '', newPath))
@@ -590,6 +624,8 @@ export default function App() {
   }
 
   async function handleMove(from: string, toDir: string) {
+    // S4：移动前等待该路径下的在飞写盘结束，避免旧路径写盘复活文件
+    await waitForPendingWritesFor(from)
     try {
       await moveEntry(from, toDir)
       const newPath = `${toDir.replace(/[/\\]$/, '')}\\${fileNameOf(from)}`
@@ -657,29 +693,29 @@ export default function App() {
     const handle = editorRef.current
     if (!tab || !handle) return
     // 编辑器里若不是该标签的内容（尚未载入），不要用错误的选区覆盖快照
-    if (loadedRef.current?.tabId !== id) return
+    if (loadedTabIdRef.current !== id) return
     updateTab(id, {
       selection: handle.getSelection(),
       scrollTop: scrollRef.current?.scrollTop ?? tab.scrollTop,
     })
   }
 
-  /** 把标签内容载入常驻编辑器（同一份内容不重复载入），并恢复光标 / 滚动位置。返回是否载入成功 */
-  function showTabInEditor(tab: Tab | undefined): boolean {
+  /** 把标签内容载入常驻编辑器，并恢复光标 / 滚动位置。返回是否载入成功 */
+  function showTabInEditor(tab: Tab | undefined, options?: { force?: boolean }): boolean {
     const handle = editorRef.current
     if (!tab || !handle) {
       if (!tab) setTocItems([])
       return false
     }
     const md = contentRef.current.get(tab.id) ?? tab.lastSavedContent
-    const loaded = loadedRef.current
-    const alreadyLoaded = loaded !== null && loaded.tabId === tab.id && loaded.md === md
-    if (!alreadyLoaded) {
+    // S3：只按「当前载入的是哪个标签」判断；显式重载 / 弃改回退通过 force 强制刷新
+    const mustLoad = options?.force === true || loadedTabIdRef.current !== tab.id
+    if (mustLoad) {
       const result = handle.loadContent(md, tab.selection)
       if (result === 'failed') {
         // 载入失败：编辑器已清空，与当前标签保持对应（不会把别的标签正文写进本标签）；
         // 同时进入写盘保护，避免把空白内容自动保存回原文件
-        loadedRef.current = { tabId: tab.id, md: '' }
+        loadedTabIdRef.current = tab.id
         contentRef.current.set(tab.id, '')
         updateTab(tab.id, {
           dirty: false,
@@ -702,7 +738,7 @@ export default function App() {
         // 部分内容无法解析（已尽量显示其余部分）：未知的语法损耗同样要停自动保存，等用户裁决
         updateTab(tab.id, { unsupportedReason: '有部分内容无法解析，未按原样显示' })
       }
-      loadedRef.current = { tabId: tab.id, md }
+      loadedTabIdRef.current = tab.id
       const ed = handle.getEditor()
       if (ed) setTocItems(extractToc(ed))
       setActiveHeadingId(null)
@@ -826,50 +862,16 @@ export default function App() {
     cancelPendingSave(tabId)
     contentRef.current.set(tabId, tab.lastSavedContent)
     updateTab(tabId, { dirty: false })
-    // 若该标签随后仍是当前标签（没有切走 / 关闭），把编辑器内容一并回退
+    // 若该标签随后仍是当前标签（没有切走 / 关闭），把编辑器内容一并回退。
+    // force：编辑器里还显示着被放弃的正文，必须强制重新载入最后落盘版本
     window.setTimeout(() => {
-      if (activeTabIdRef.current === tabId) showTabInEditor(getTab(tabId))
+      if (activeTabIdRef.current === tabId) showTabInEditor(getTab(tabId), { force: true })
     }, 0)
   }
 
   // ==========================================================================
-  // 保存逻辑
+  // 保存逻辑（防抖 / 写盘细节在 useSavePipeline）
   // ==========================================================================
-  /** 自动保存防抖（500ms）。全局只保留一个待保存任务 */
-  function scheduleSave(tabId: string) {
-    const pending = saveTimerRef.current
-    if (pending) {
-      window.clearTimeout(pending.timer)
-      // 极端情况下切到了另一个标签在输入：先把前一个标签落盘
-      if (pending.tabId !== tabId) flushPendingSave(pending.tabId)
-    }
-    const timer = window.setTimeout(() => {
-      saveTimerRef.current = null
-      const pendingTab = getTab(tabId)
-      // 写盘保护中的标签不自动保存，保持未保存状态由用户裁决
-      if (pendingTab?.dirty && pendingTab.unsupportedReason === null) void saveTab(tabId)
-    }, 500)
-    saveTimerRef.current = { tabId, timer }
-  }
-
-  function cancelPendingSave(tabId?: string) {
-    const pending = saveTimerRef.current
-    if (!pending) return
-    if (tabId !== undefined && pending.tabId !== tabId) return
-    window.clearTimeout(pending.timer)
-    saveTimerRef.current = null
-  }
-
-  /** 立即落盘待保存任务（切走标签 / 关闭前调用）；写盘保护中的标签跳过并保留未保存状态 */
-  function flushPendingSave(tabId?: string) {
-    const pending = saveTimerRef.current
-    if (!pending) return
-    if (tabId !== undefined && pending.tabId !== tabId) return
-    cancelPendingSave()
-    const pendingTab = getTab(pending.tabId)
-    if (pendingTab?.dirty && pendingTab.unsupportedReason === null) void saveTab(pending.tabId)
-  }
-
   async function saveTabOrDraft(tabId: string): Promise<boolean> {
     const tab = getTab(tabId)
     if (!tab) return false
@@ -885,29 +887,6 @@ export default function App() {
       if (choice === 'extra') return saveAsDraft(tabId)
     }
     return saveTab(tabId)
-  }
-
-  /** 写盘。失败时保留 dirty 并提示用户；写盘期间有新输入则继续保持未保存状态 */
-  async function saveTab(tabId: string): Promise<boolean> {
-    const tab = getTab(tabId)
-    if (!tab || tab.path === null) return false
-    const path = tab.path
-    const md = contentRef.current.get(tabId) ?? tab.lastSavedContent
-    cancelPendingSave(tabId)
-    const versionBefore = editVersionRef.current.get(tabId) ?? 0
-    try {
-      // 编辑器统一输出 \n：按原文风格还原行尾与末尾换行，避免无谓地改写整个文件
-      await writeFile(path, restoreSourceFormat(md, tab))
-    } catch (e) {
-      setError(`保存「${tab.title}」失败：${errMsg(e)}`)
-      return false
-    }
-    // 写盘期间标签可能已被重命名 / 关闭
-    const latest = getTab(tabId)
-    if (!latest || latest.path === null || !samePath(latest.path, path)) return true
-    const editedDuringSave = (editVersionRef.current.get(tabId) ?? 0) !== versionBefore
-    updateTab(tabId, { lastSavedContent: md, dirty: editedDuringSave })
-    return true
   }
 
   /**
@@ -943,6 +922,16 @@ export default function App() {
         )
         if (choice !== 'confirm') return false
       }
+      // G3：目标文件已在另一个标签打开且该标签有未保存修改，覆盖会丢掉其内存修改，必须先确认
+      const existing = findTabByPath(finalPath)
+      if (existing && existing.id !== tabId && existing.dirty) {
+        const choice = await openPrompt(
+          '覆盖未保存的标签？',
+          `「${existing.title}」已在另一个标签打开且包含未保存修改，另存为会覆盖这些修改。`,
+          { confirmLabel: '覆盖', danger: true },
+        )
+        if (choice !== 'confirm') return false
+      }
       await writeFile(finalPath, restoreSourceFormat(md, tab))
       lastSelectedDirRef.current = dirOf(finalPath)
       setExpanded((prev) => {
@@ -952,7 +941,6 @@ export default function App() {
         return next
       })
       // 目标文件已在另一个标签打开：写入那个标签，当前标签直接关闭
-      const existing = findTabByPath(finalPath)
       if (existing && existing.id !== tabId) {
         contentRef.current.set(existing.id, md)
         updateTab(existing.id, {
@@ -1035,7 +1023,6 @@ export default function App() {
   // ==========================================================================
   /** 读取磁盘最新内容并处理：有未保存更改 → 冲突提示；否则直接重载并同步已保存快照 */
   async function resolveExternalChange(tabId: string, path: string) {
-    if (externalPromptRef.current?.tabId === tabId) return
     let newMd: string
     try {
       newMd = await readFile(path)
@@ -1053,6 +1040,7 @@ export default function App() {
       // 先停掉待执行的自动保存，避免在用户裁决前把本地内容覆盖到外部修改之上
       cancelPendingSave(tabId)
       updateTab(tabId, { externalChange: { newMd } })
+      // G6：提示框已打开时，外部再次修改 → 刷新待裁决内容，而不是直接丢弃
       showExternalPrompt({ tabId, path, newMd })
     } else {
       applyExternalReload(tabId, newMd)
@@ -1079,8 +1067,11 @@ export default function App() {
 
   /** 处理 fs://path-removed：文件/目录被外部删除 → 关闭其下所有标签；工作区根目录被删则移除工作区 */
   async function handlePathRemoved(removedPath: string) {
+    // S2：watcher 事件可能有误报（自身写盘 / 防病毒占用等），先向后端复核确实已不存在
+    if (await pathExists(removedPath)) return
     // 文件被删：isUnder(文件, 标签路径) 命中该文件；目录被删：命中其下所有文件
-    forceCloseTabs((tab) => tab.path !== null && isUnder(removedPath, tab.path))
+    const closed = await forceCloseTabs((tab) => tab.path !== null && isUnder(removedPath, tab.path))
+    if (!closed) return
     const ws = workspacesRef.current.find((w) => samePath(w.path, removedPath))
     if (ws) {
       await handleRemoveWorkspace(ws.path)
@@ -1093,7 +1084,7 @@ export default function App() {
     if (!tab) return
     cancelPendingSave(tabId)
     contentRef.current.set(tabId, newMd)
-    editVersionRef.current.set(tabId, 0)
+    // S4：写入版本号单调递增，外部重载不归零，避免与在飞写盘版本比对错乱
     updateTab(tabId, {
       lastSavedContent: newMd,
       dirty: false,
@@ -1104,7 +1095,7 @@ export default function App() {
     })
     if (externalPromptRef.current?.tabId === tabId) hideExternalPrompt()
     if (activeTabIdRef.current === tabId) {
-      const loaded = showTabInEditor(getTab(tabId))
+      const loaded = showTabInEditor(getTab(tabId), { force: true })
       if (loaded) showNotice(`「${tab.title}」已被外部修改，已重新加载`)
     }
   }
@@ -1116,6 +1107,20 @@ export default function App() {
     if (!tab) return
     updateTab(tabId, { externalChange: null })
     if (tab.path !== null && tab.dirty && tab.unsupportedReason === null) scheduleSave(tabId)
+  }
+
+  /** 冲突提示里选择「重新加载」：点击时再复核一次磁盘，保证载入的是最新内容 */
+  async function confirmReloadExternal() {
+    const state = externalPromptRef.current
+    if (!state) return
+    let newMd: string
+    try {
+      newMd = await readFile(state.path)
+    } catch {
+      hideExternalPrompt()
+      return
+    }
+    applyExternalReload(state.tabId, newMd)
   }
 
   // ==========================================================================
@@ -1164,7 +1169,10 @@ export default function App() {
 
   // 挂载时订阅 Rust 端 emit 的事件（只订阅一次，经 actionsRef 调最新实现）
   const actionsRef = useRef({ openOrFocus, handleExternalFileChange, handlePathRemoved, handleExitRequest })
-  actionsRef.current = { openOrFocus, handleExternalFileChange, handlePathRemoved, handleExitRequest }
+  // C9：不在渲染期写 ref；渲染后由 effect 同步最新回调，供只订阅一次的事件监听读取
+  useEffect(() => {
+    actionsRef.current = { openOrFocus, handleExternalFileChange, handlePathRemoved, handleExitRequest }
+  })
 
   useEffect(() => {
     let treeTimer: number | null = null
@@ -1307,6 +1315,9 @@ export default function App() {
   // ==========================================================================
   const displayName = activeTab?.title ?? ''
   const fullPath = currentPath ?? ''
+  const externalPromptTab = externalPrompt
+    ? (tabs.find((t) => t.id === externalPrompt.tabId) ?? null)
+    : null
   const currentFileOutsideWorkspace =
     currentPath !== null && !workspaces.some((ws) => isUnder(ws.path, currentPath))
   const editorFontStack = editorFontFamily
@@ -1341,7 +1352,7 @@ export default function App() {
           expanded={expanded}
           selected={currentPath}
           onToggle={toggleExpand}
-          onSelect={(p) => void openOrFocus(p)}
+          onSelect={(p) => queueOpenFile(p)}
           onMenu={openMenu}
           onMove={handleMove}
         />
@@ -1681,9 +1692,11 @@ export default function App() {
           <div className="w-[380px] rounded-lg bg-white p-5 shadow-2xl">
             <h3 className="mb-2 text-sm font-semibold text-slate-800">文件已被外部修改</h3>
             <p className="mb-5 text-xs text-slate-500">
-              「{tabs.find((t) => t.id === externalPrompt.tabId)?.title ?? fileNameOf(externalPrompt.path)}」已被其它程序修改，是否重新加载？
+              「{externalPromptTab?.title ?? fileNameOf(externalPrompt.path)}」已被其它程序修改，是否重新加载？
               <br />
-              重新加载将覆盖当前未保存的更改。
+              {externalPromptTab?.dirty
+                ? '重新加载将覆盖当前未保存的更改。'
+                : '将重新载入磁盘上的最新内容。'}
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -1694,7 +1707,7 @@ export default function App() {
               </button>
               <button
                 className="rounded bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-600"
-                onClick={() => applyExternalReload(externalPrompt.tabId, externalPrompt.newMd)}
+                onClick={() => void confirmReloadExternal()}
               >
                 重新加载
               </button>

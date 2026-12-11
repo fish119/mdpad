@@ -633,12 +633,15 @@ pub fn write_file(
     content: String,
     state: tauri::State<'_, crate::watcher::WatcherState>,
 ) -> Result<(), String> {
-    // 先记录本次写盘，notify 即便立即触发 Modify 也会被命中抑制，杜绝回环重载
-    crate::watcher::note_self_write(&state, &path);
+    // S4：禁止无条件 create_dir_all —— 父目录必须已存在，杜绝在飞写盘把已删除目录复活。
+    // 新建文件走 create_file（显式创建父目录），另存为 / 新建草稿在写入前显式创建。
     let p = Path::new(&path);
-    if let Some(parent) = p.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let parent = p.parent().ok_or_else(|| format!("无效路径：{path}"))?;
+    if !parent.is_dir() {
+        return Err(format!("目录不存在：{}", parent.display()));
     }
+    // 先记录本次写盘，notify 即便立即触发 Modify 也会被命中抑制，杜绝回环重载
+    crate::watcher::note_self_write(&state, &path, content.len() as u64);
     atomic_write(p, &content)
 }
 

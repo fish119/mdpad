@@ -91,24 +91,6 @@ export function findTabIndexByPath(tabs: Tab[], path: string): number {
   return tabs.findIndex((tab) => tab.path !== null && samePath(tab.path, path))
 }
 
-/**
- * 打开或聚焦：路径已打开则只聚焦（返回原数组），未打开则追加到末尾。
- * opened=false 表示命中已有标签，调用方不得重复读取 / 重复追加。
- */
-export function openOrFocusTab(
-  tabs: Tab[],
-  path: string,
-  title: string,
-  content: string,
-): { tabs: Tab[]; tab: Tab; opened: boolean } {
-  const index = findTabIndexByPath(tabs, path)
-  if (index >= 0) {
-    return { tabs, tab: tabs[index] as Tab, opened: false }
-  }
-  const tab = createFileTab(path, title, content)
-  return { tabs: [...tabs, tab], tab, opened: true }
-}
-
 /** 关闭单个标签：关闭的是当前标签时优先激活右邻，无右邻取左邻，全部关闭返回 null */
 export function closeTab(
   tabs: Tab[],
@@ -164,8 +146,6 @@ export interface RestoredSession {
   activeId: string | null
   /** 文件已不存在（或无法读取）而被跳过的标签数 */
   skipped: number
-  /** 配置记录的当前标签被跳过（已失效），调用方可据此提示 */
-  activeSkipped: boolean
 }
 
 /**
@@ -228,7 +208,6 @@ export async function restoreTabs(
     tabs,
     activeId,
     skipped,
-    activeSkipped: activeTabPath !== null && findTabIndexByPath(tabs, activeTabPath) < 0,
   }
 }
 
