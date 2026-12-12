@@ -1,6 +1,6 @@
 import { useImperativeHandle, forwardRef, useEffect, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
-import type { Editor } from '@tiptap/core'
+import type { Editor, JSONContent } from '@tiptap/core'
 import { findParentNodeClosestToPos } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { Code } from '@tiptap/extension-code'
@@ -8,7 +8,14 @@ import { Markdown } from '@tiptap/markdown'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
 import { CellSelection, TableMap } from '@tiptap/pm/tables'
-import { Fragment, type Mark, type Node as PMNode, type Node as PMDoc, type Schema } from '@tiptap/pm/model'
+import {
+  Fragment,
+  Slice,
+  type Mark,
+  type Node as PMNode,
+  type Node as PMDoc,
+  type Schema,
+} from '@tiptap/pm/model'
 import { AllSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import type { TabSelection } from '../types'
 import {
@@ -320,6 +327,68 @@ async function writeClipboard(matrix: TableMatrix, headerRow: boolean): Promise<
   }
 }
 
+/** 光标是否位于代码块内（StarterKit 的 codeBlock 在 schema spec 中带 code: true）。 */
+function isSelectionInCodeBlock(ed: Editor): boolean {
+  return ed.state.selection.$from.parent.type.spec.code === true
+}
+
+/**
+ * 以纯文本方式插入剪贴板内容（M-10）：
+ * - 代码块内整段作为单个文本节点落库，保留原始 \n / \t，绝不走 Markdown 或 HTML 解析；
+ * - 其余位置单行直接字面插入，多行按行拆成段落，内容不做任何语法解释。
+ * 只产生一次事务 / 一次 insertContent，保证一次 Ctrl+Z 可整体撤销本次粘贴。
+ */
+function insertPlainText(ed: Editor, text: string, inCodeBlock: boolean): boolean {
+  const normalized = text.replace(/\r\n?/g, '\n')
+  if (inCodeBlock || !normalized.includes('\n')) {
+    // 不写 uiEvent: 'paste' 元数据，避免触发 Tiptap 的 paste rules（如 **x** → bold）
+    ed.view.dispatch(ed.state.tr.insertText(normalized))
+    return true
+  }
+  const paragraphs = normalized.split('\n').map((line) => {
+    const node = ed.schema.nodes.paragraph.create(null, line ? ed.schema.text(line) : null)
+    return node
+  })
+  const tr = ed.state.tr.replaceSelection(new Slice(Fragment.fromArray(paragraphs), 0, 0))
+  ed.view.dispatch(tr)
+  return true
+}
+
+/**
+ * 把剪贴板矩阵构造成标准 Tiptap table JSON（table → tableRow → tableHeader/tableCell → paragraph → text）。
+ * 不能走 HTML 字符串：`enableContentCheck` 会用「catch-all 未知节点」校验 HTML，
+ * `<tbody>` 等外壳标签会被判成 Invalid HTML content，虽然表格能插入却误报内容错误。
+ */
+function matrixToTableJson(
+  matrix: TableMatrix,
+  opts: { headerRow?: boolean } = {},
+): JSONContent {
+  const headerRow = opts.headerRow === true
+  return {
+    type: 'table',
+    content: matrix.map((row, r) => ({
+      type: 'tableRow',
+      content: row.map((cell) => ({
+        type: headerRow && r === 0 ? 'tableHeader' : 'tableCell',
+        content: [{ type: 'paragraph', content: cellInlineContent(cell) }],
+      })),
+    })),
+  }
+}
+
+/** 单元格内文本按行拆成 text + hardBreak，与 matrixToHtmlTable 的 <br> 语义保持一致 */
+function cellInlineContent(cell: string): JSONContent[] | undefined {
+  const content: JSONContent[] = []
+  cell
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .forEach((line, i) => {
+      if (i > 0) content.push({ type: 'hardBreak' })
+      if (line) content.push({ type: 'text', text: line })
+    })
+  return content.length > 0 ? content : undefined
+}
+
 export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function TiptapEditor(
   { initialContent, onReady, onChange, onLoadError },
   ref,
@@ -331,6 +400,13 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
   const lastBtnKeyRef = useRef<string | null>(null)
   /** 仅用于编辑器事件回调（粘贴等）取当前实例；用 effect 同步，避免 StrictMode 下 onCreate 时序问题 */
   const editorRef = useRef<Editor | null>(null)
+  /**
+   * Ctrl+Shift+V 一次性「强制纯文本」标志（方案 B）：
+   * 只在 keydown 时置位、由紧随其后的 handlePaste 消费，500ms 内没有粘贴则自动复位。
+   * 不调用 navigator.clipboard.readText()，避免 WebView2 弹剪贴板权限提示。
+   */
+  const forcePlainPasteRef = useRef(false)
+  const forcePlainTimerRef = useRef<number | null>(null)
   const [tableBtn, setTableBtn] = useState<{ top: number; left: number } | null>(null)
 
   const editor = useEditor({
@@ -346,18 +422,35 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
       onLoadError(error instanceof Error ? error.message : String(error))
     },
     editorProps: {
-      // 粘贴拦截：来自 Excel 的 HTML <table> 或 \t TSV 先清洗成干净表格再插入
+      // 粘贴拦截：优先处理纯文本出口与代码块守卫，其次 Excel 表格清洗，其余交给默认粘贴
       handlePaste: (_view, event) => {
         const ed = editorRef.current
         if (!ed || ed.isDestroyed) return false
         const dt = event.clipboardData
-        const matrix = parseClipboard(
-          dt?.getData('text/html') || null,
-          dt?.getData('text/plain') || null,
-        )
+        const text = dt?.getData('text/plain') || ''
+        // ① 强制纯文本（Ctrl+Shift+V）或光标在 codeBlock 内：只插 text/plain 原文，
+        //    不解析 Markdown、含 Tab 也不转表格（M-10）、忽略剪贴板 HTML
+        const inCodeBlock = isSelectionInCodeBlock(ed)
+        const forcePlain = consumeForcePlainPaste()
+        if (forcePlain || inCodeBlock) {
+          if (!text) return false
+          return insertPlainText(ed, text, inCodeBlock)
+        }
+        const matrix = parseClipboard(dt?.getData('text/html') || null, text || null)
         if (!matrix) return false
-        const html = matrixToHtmlTable(matrix, { headerRow: true })
-        return ed.chain().insertContent(html).run()
+        return ed.chain().insertContent(matrixToTableJson(matrix, { headerRow: true })).run()
+      },
+      // Ctrl+Shift+V：仅置一次性标志，不阻止默认粘贴（由 handlePaste 消费后走纯文本分支）
+      handleKeyDown: (_view, event) => {
+        if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey) return false
+        if ((event.key || '').toLowerCase() !== 'v') return false
+        forcePlainPasteRef.current = true
+        if (forcePlainTimerRef.current !== null) window.clearTimeout(forcePlainTimerRef.current)
+        forcePlainTimerRef.current = window.setTimeout(() => {
+          forcePlainPasteRef.current = false
+          forcePlainTimerRef.current = null
+        }, 500)
+        return false
       },
       // 复制拦截：表格选区 Ctrl+C 时写入干净 TSV + 极简 HTML
       handleDOMEvents: {
@@ -393,6 +486,24 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
   useEffect(() => {
     editorRef.current = editor
   }, [editor])
+
+  // 卸载时清掉 Ctrl+Shift+V 的兜底复位定时器
+  useEffect(() => {
+    return () => {
+      if (forcePlainTimerRef.current !== null) window.clearTimeout(forcePlainTimerRef.current)
+    }
+  }, [])
+
+  /** 消费一次性「强制纯文本」标志：命中后立即复位并清掉兜底定时器。 */
+  function consumeForcePlainPaste(): boolean {
+    if (!forcePlainPasteRef.current) return false
+    forcePlainPasteRef.current = false
+    if (forcePlainTimerRef.current !== null) {
+      window.clearTimeout(forcePlainTimerRef.current)
+      forcePlainTimerRef.current = null
+    }
+    return true
+  }
 
   useImperativeHandle(ref, () => ({
     getEditor() {

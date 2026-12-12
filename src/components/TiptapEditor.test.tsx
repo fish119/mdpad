@@ -441,3 +441,176 @@ it('loadContent 部分内容无法解析时降级载入，失败时返回 failed
   expect(t.text()).toBe('CCCC')
   await t.unmount()
 })
+
+// ==========================================================================
+// B3 子步①：codeBlock 守卫（M-10）+ Ctrl+Shift+V 纯文本出口
+// ==========================================================================
+
+type TestEditor = NonNullable<ReturnType<TiptapEditorHandle['getEditor']>>
+
+/** 构造模拟 paste 事件：happy-dom 的 ClipboardEvent 不接受 clipboardData，用普通 Event 挂载 */
+function pasteEvent(data: { text?: string; html?: string }) {
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', {
+    value: {
+      getData: (type: string) => {
+        const t = type.toLowerCase()
+        if (t === 'text/plain' || t === 'text') return data.text ?? ''
+        if (t === 'text/html') return data.html ?? ''
+        return ''
+      },
+    },
+  })
+  return event
+}
+
+function pressKey(target: HTMLElement, init: KeyboardEventInit) {
+  target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
+}
+
+function collectNodes(ed: TestEditor) {
+  const nodes: string[] = []
+  const marks: string[] = []
+  ed.state.doc.descendants((node) => {
+    nodes.push(node.type.name)
+    node.marks.forEach((mark) => marks.push(mark.type.name))
+    return true
+  })
+  return { nodes, marks }
+}
+
+/** 载入一段围栏代码块并把光标放进代码块内 */
+async function mountCodeBlock() {
+  const t = setup()
+  await t.mount('```\nline\n```')
+  const ed = t.handle()!.getEditor()!
+  expect(ed.state.doc.firstChild?.type.name).toBe('codeBlock')
+  await act(async () => {
+    // 选中代码块内全部文本，便于断言粘贴后的完整字面内容
+    ed.commands.setTextSelection({ from: 1, to: ed.state.doc.firstChild!.nodeSize - 1 })
+  })
+  expect(ed.state.selection.$from.parent.type.name).toBe('codeBlock')
+  return { t, ed }
+}
+
+// M-10：代码块内粘贴一律纯文本，含 Tab 不转表格、** 不成粗体，且忽略剪贴板 HTML
+it('codeBlock 内粘贴含 Tab 与 ** 的文本保持字面，不转表格（M-10）', async () => {
+  const { t, ed } = await mountCodeBlock()
+  await act(async () => {
+    ed.view.dom.dispatchEvent(
+      pasteEvent({
+        text: '**x**\ty',
+        html: '<table><tr><td>a</td><td>b</td></tr></table><b>粗体</b>',
+      }),
+    )
+  })
+  const { nodes, marks } = collectNodes(ed)
+  expect(nodes).not.toContain('table')
+  expect(marks).not.toContain('bold')
+  expect(() => ed.state.doc.check()).not.toThrow()
+  const code = ed.state.doc.firstChild!
+  expect(code.type.name).toBe('codeBlock')
+  expect(code.textContent).toBe('**x**\ty')
+  await t.unmount()
+})
+
+it('codeBlock 内粘贴多行 TSV 不转表格，保留换行与 Tab', async () => {
+  const { t, ed } = await mountCodeBlock()
+  await act(async () => {
+    ed.view.dom.dispatchEvent(pasteEvent({ text: 'a\tb\n1\t2' }))
+  })
+  const { nodes } = collectNodes(ed)
+  expect(nodes).not.toContain('table')
+  const code = ed.state.doc.firstChild!
+  expect(code.type.name).toBe('codeBlock')
+  expect(code.textContent).toBe('a\tb\n1\t2')
+  await t.unmount()
+})
+
+// 方案 B：Ctrl+Shift+V 置一次性标志，handlePaste 消费后按纯文本字面插入
+// 中途补一次无 Shift 的 keydown，让 ProseMirror 自身的 shiftKey 失效，确保断言的是标志本身
+it('Ctrl+Shift+V 强制纯文本粘贴，含 ** 也按字面插入', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    pressKey(ed.view.dom, { key: 'v', ctrlKey: true, shiftKey: true })
+    pressKey(ed.view.dom, { key: 'a' })
+  })
+  await act(async () => {
+    ed.view.dom.dispatchEvent(
+      pasteEvent({ text: '**粗体**', html: '<strong>粗体</strong>' }),
+    )
+  })
+  const { marks } = collectNodes(ed)
+  expect(marks).not.toContain('bold')
+  expect(t.text()).toBe('**粗体**')
+  expect(document.querySelector('.ProseMirror strong')).toBeNull()
+  await t.unmount()
+})
+
+// 一次性标志 500ms 未粘贴即复位：之后的普通粘贴仍按默认富文本处理
+it('Ctrl+Shift+V 标志 500ms 后失效，普通富文本粘贴不受影响', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    pressKey(ed.view.dom, { key: 'v', ctrlKey: true, shiftKey: true })
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 600))
+  })
+  await act(async () => {
+    pressKey(ed.view.dom, { key: 'a' })
+  })
+  await act(async () => {
+    ed.view.dom.dispatchEvent(pasteEvent({ text: '粗体', html: '<strong>粗体</strong>' }))
+  })
+  const { marks } = collectNodes(ed)
+  expect(marks).toContain('bold')
+  await t.unmount()
+})
+
+// ==========================================================================
+// Excel 互粘：表格用 JSON 节点插入，不能再触发 enableContentCheck 的 Invalid HTML 误报
+// ==========================================================================
+
+it('粘贴 Excel 区域（HTML <table> + TSV）插入 table 节点且不触发 onLoadError', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.view.dom.dispatchEvent(
+      pasteEvent({
+        text: '名称\t数量\n苹果\t3',
+        html: '<table><tbody><tr><th><p>名称</p></th><th><p>数量</p></th></tr><tr><td><p>苹果</p></td><td><p>3</p></td></tr></tbody></table>',
+      }),
+    )
+  })
+  const { nodes } = collectNodes(ed)
+  expect(nodes).toContain('table')
+  expect(nodes).toContain('tableHeader')
+  expect(nodes).toContain('tableCell')
+  expect(() => ed.state.doc.check()).not.toThrow()
+  expect(t.text()).toBe('名称数量苹果3')
+  expect(t.onLoadError).not.toHaveBeenCalled()
+  await t.unmount()
+})
+
+it('粘贴多行 TSV（无 HTML）插入 table 节点且不触发 onLoadError', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.view.dom.dispatchEvent(pasteEvent({ text: 'a\tb\n1\t2' }))
+  })
+  const { nodes } = collectNodes(ed)
+  expect(nodes).toContain('table')
+  expect(t.text()).toBe('ab12')
+  expect(t.onLoadError).not.toHaveBeenCalled()
+  await t.unmount()
+})
