@@ -3,6 +3,7 @@ import { EditorContent, useEditor } from '@tiptap/react'
 import type { Editor } from '@tiptap/core'
 import { findParentNodeClosestToPos } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
+import { Code } from '@tiptap/extension-code'
 import { Markdown } from '@tiptap/markdown'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
@@ -182,12 +183,20 @@ interface Props {
  * Markdown 仅负责 parseMarkdown / renderMarkdown 能力（不覆盖输入规则），
  * TableKit 一次性注入 Table + TableRow + TableCell + TableHeader，
  * TaskList / TaskItem 来自官方 extension-list，提供 `- [ ]` 任务列表的解析与渲染。
+ *
+ * 行内 code mark 单独接管：StarterKit 内置的 Code 把 `excludes` 写死在扩展配置里（默认 '_'，即与所有 mark 互斥），
+ * 只能通过 `Code.extend` 覆盖，`StarterKit.configure({ code: { excludes: '' } })` 改不动它（excludes 不在 options 里）。
+ * 不解除互斥时，Markdown 里「粗体内嵌行内代码」（如 **A `b` C**）解析出的双 mark 文本会在 schema.text() 处
+ * 抛 Invalid collection of marks，导致整段乃至所在 blockquote / listItem 被丢弃。
  */
 const extensions = [
   StarterKit.configure({
     heading: { levels: [1, 2, 3, 4] },
     codeBlock: { languageClassPrefix: 'language-' },
+    // 关掉内置 code mark，由下面的 Code.extend 替换（同名 mark 不能重复注册）
+    code: false,
   }),
+  Code.extend({ excludes: '' }),
   Markdown,
   TableKit.configure({
     table: { resizable: true },

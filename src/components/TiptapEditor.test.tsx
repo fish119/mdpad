@@ -159,6 +159,77 @@ it('初始内容正常时不触发 onLoadError', async () => {
   await t.unmount()
 })
 
+/** 收集文档里每个文本节点携带的 mark 名称，供断言「双 mark 同时保留」 */
+function marksByText(ed: NonNullable<ReturnType<TiptapEditorHandle['getEditor']>>) {
+  const map = new Map<string, string[]>()
+  ed.state.doc.descendants((node) => {
+    if (node.isText) map.set(node.text ?? '', node.marks.map((mark) => mark.type.name))
+  })
+  return map
+}
+
+// 回归：StarterKit 的 Code mark 默认 excludes: '_'（与所有 mark 互斥），
+// Markdown 解析出的「粗体内嵌行内代码」在 schema.text() 处抛 Invalid collection of marks，
+// 导致整段载入失败并降级。修复后必须返回 ok，且 bold / code 两个 mark 同时保留。
+it('粗体内嵌行内代码可载入，两种 mark 同时保留并往返', async () => {
+  const t = setup()
+  await t.mount('')
+  let result: ReturnType<TiptapEditorHandle['loadContent']> = 'failed'
+  await act(async () => {
+    result = t.handle()!.loadContent('**A `b` C**', null)
+  })
+  expect(result).toBe('ok')
+  const ed = t.handle()!.getEditor()!
+  expect(() => ed.state.doc.check()).not.toThrow()
+  expect(marksByText(ed).get('b')).toEqual(expect.arrayContaining(['bold', 'code']))
+  // 往返：`**` 必须包住反引号，两种格式同时保留
+  expect(ed.getMarkdown()).toContain('**A `b` C**')
+  expect(t.onLoadError).not.toHaveBeenCalled()
+  await t.unmount()
+})
+
+// 回归：blockquote / listItem 内的双 mark 曾因 text 节点构造抛错而被整块丢弃
+it('blockquote / listItem 内的粗体内嵌代码保留结构与全部文字', async () => {
+  const t = setup()
+  await t.mount('')
+  let result: ReturnType<TiptapEditorHandle['loadContent']> = 'failed'
+  await act(async () => {
+    result = t.handle()!.loadContent('> **A `b` C**\n\n- **D `e` F**\n', null)
+  })
+  expect(result).toBe('ok')
+  const doc = t.handle()!.getEditor()!.state.doc
+  expect(doc.firstChild?.type.name).toBe('blockquote')
+  expect(doc.firstChild?.textContent).toBe('A b C')
+  const list = doc.child(1)
+  expect(list.type.name).toBe('bulletList')
+  expect(list.firstChild?.type.name).toBe('listItem')
+  expect(list.textContent).toBe('D e F')
+  await t.unmount()
+})
+
+// 回归：docs/workflow.md 的真实复现样本（L3 / L86 原文行）
+it('workflow.md 的 L3 / L86 原文行可完整载入并往返', async () => {
+  const t = setup()
+  await t.mount('')
+  const l3 =
+    '> 存放位置：`docs/workflow.md`（**按需引用文档，严禁放入 `.trae/rules/` 自动常驻加载**，避免日常白占上下文 Token）'
+  const l86 = '- **完成后标记归档（如 `✅` 或移入已归档列表），严禁删除历史记录**，确保后续版本可追溯。'
+  let result: ReturnType<TiptapEditorHandle['loadContent']> = 'failed'
+  await act(async () => {
+    result = t.handle()!.loadContent(`${l3}\n\n${l86}\n`, null)
+  })
+  expect(result).toBe('ok')
+  const ed = t.handle()!.getEditor()!
+  expect(() => ed.state.doc.check()).not.toThrow()
+  expect(t.text()).toContain('按需引用文档，严禁放入')
+  expect(t.text()).toContain('✅')
+  expect(t.onLoadError).not.toHaveBeenCalled()
+  const md = ed.getMarkdown()
+  expect(md).toContain('**按需引用文档，严禁放入 `.trae/rules/` 自动常驻加载**')
+  expect(md).toContain('**完成后标记归档（如 `✅` 或移入已归档列表），严禁删除历史记录**')
+  await t.unmount()
+})
+
 // 回归：含无法解析的节点时，不能整篇变空白，也不能把别的文档残留在画布上
 it('loadContent 部分内容无法解析时降级载入，失败时返回 failed 且画布被清空', async () => {
   const t = setup()
