@@ -167,6 +167,117 @@ it('图片语法解析为纯文本占位徽章，往返无损且不渲染 img', 
   await t.unmount()
 })
 
+// B2 回归（M2）：标题必须由 "..." / '...' / (...) 包裹且与地址之间至少有一个空白符；
+// 带未编码空格的裸地址不是合法图片语法，不得被误拆成 src + title
+it('带未编码空格的裸地址不会被误拆成 src + title（M2）', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  const load = async (md: string) => {
+    let result: ReturnType<TiptapEditorHandle['loadContent']> = 'failed'
+    await act(async () => {
+      result = t.handle()!.loadContent(md, null)
+    })
+    return result
+  }
+  const hasPlaceholder = () => {
+    let found = false
+    ed.state.doc.descendants((node) => {
+      if (found) return false
+      if (node.type.name === 'imagePlaceholder') found = true
+      return !found
+    })
+    return found
+  }
+
+  // 未编码空格的裸地址：整体按普通文本保留，不产生占位节点、不丢字
+  expect(await load('![a](my pic.png)')).toBe('ok')
+  expect(hasPlaceholder()).toBe(false)
+  expect(t.text()).toContain('![a](my pic.png)')
+  // 序列化 → 再解析稳定
+  const asText = ed.getMarkdown()
+  expect(await load(asText)).toBe('ok')
+  expect(ed.getMarkdown()).toBe(asText)
+
+  // 空白符之后的引号标题才是合法标题
+  expect(await load('![a](my "pic.png")')).toBe('ok')
+  expect(ed.state.doc.firstChild?.firstChild?.attrs).toEqual({
+    src: 'my',
+    alt: 'a',
+    title: 'pic.png',
+  })
+  expect(ed.getMarkdown()).toBe('![a](my "pic.png")')
+  await t.unmount()
+})
+
+// B2 回归（M1）：括号 / 尖括号地址必须「解析 → 序列化 → 再解析」稳定，不得截断
+it('括号与尖括号地址稳定往返不截断（M1）', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  const load = async (md: string) => {
+    let result: ReturnType<TiptapEditorHandle['loadContent']> = 'failed'
+    await act(async () => {
+      result = t.handle()!.loadContent(md, null)
+    })
+    return result
+  }
+  const roundTrip = async (input: string) => {
+    expect(await load(input)).toBe('ok')
+    const node = ed.state.doc.firstChild?.firstChild
+    expect(node?.type.name).toBe('imagePlaceholder')
+    const first = ed.getMarkdown()
+    expect(await load(first)).toBe('ok')
+    expect(ed.getMarkdown()).toBe(first)
+    return { src: node!.attrs.src as string, md: first }
+  }
+
+  expect(await roundTrip('![a](a(b).png)')).toEqual({ src: 'a(b).png', md: '![a](<a(b).png>)' })
+  expect(await roundTrip('![a](a(b.png)')).toEqual({ src: 'a(b.png', md: '![a](<a(b.png>)' })
+  expect(await roundTrip('![a](<image (1).png>)')).toEqual({
+    src: 'image (1).png',
+    md: '![a](<image (1).png>)',
+  })
+  // 任何情况下都不渲染真实图片
+  expect(document.querySelector('.ProseMirror img[src]')).toBeNull()
+  await t.unmount()
+})
+
+// B2 回归（L1）：删除图片占位后 undo，Markdown 必须无损恢复
+it('删除图片占位后 undo 可无损恢复（L1）', async () => {
+  const t = setup()
+  await t.mount('')
+  await act(async () => {
+    expect(t.handle()!.loadContent('前 ![封面](assets/cover.png "标题") 后', null)).toBe('ok')
+  })
+  const ed = t.handle()!.getEditor()!
+  const before = ed.getMarkdown()
+  expect(before).toContain('![封面](assets/cover.png "标题")')
+
+  let pos = -1
+  ed.state.doc.descendants((node, p) => {
+    if (pos >= 0) return false
+    if (node.type.name === 'imagePlaceholder') {
+      pos = p
+      return false
+    }
+    return true
+  })
+  expect(pos).toBeGreaterThan(0)
+
+  await act(async () => {
+    ed.commands.deleteRange({ from: pos, to: pos + 1 })
+  })
+  expect(ed.getMarkdown()).not.toContain('assets/cover.png')
+  expect(ed.can().undo()).toBe(true)
+
+  await act(async () => {
+    ed.commands.undo()
+  })
+  expect(ed.getMarkdown()).toBe(before)
+  await t.unmount()
+})
+
 it('在图片前后编辑文字后，图片语法保持不变', async () => {
   const t = setup()
   await t.mount('')

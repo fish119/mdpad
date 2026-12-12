@@ -877,10 +877,10 @@ export default function App() {
     if (!tab) return false
     if (tab.path === null) return saveAsDraft(tabId)
     if (tab.unsupportedReason !== null) {
-      // 受保护标签：覆盖保存会改写 / 丢失本版本不支持的语法，必须由用户明确确认
+      // 受保护标签：存在无法解析的内容，继续覆盖保存会改写或丢失相关内容，必须由用户明确确认
       const choice = await openPrompt(
         '覆盖保存？',
-        `「${tab.title}」${tab.unsupportedReason}。\n继续覆盖保存会改写或丢失这部分内容；也可以「另存为」副本，保留原文件不动。`,
+        `「${tab.title}」${tab.unsupportedReason}。\n存在无法解析的内容，继续覆盖保存会改写或丢失相关内容；也可以「另存为」副本，保留原文件不动。`,
         { confirmLabel: '覆盖保存', extraLabel: '另存为…', danger: true },
       )
       if (choice === 'cancel') return false
