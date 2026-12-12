@@ -8,8 +8,10 @@ const FILES: Record<string, string> = {
   [`${DIR}\\a.md`]: '# A\n\nAAA',
   [`${DIR}\\b.md`]: '# B\n\nBBB',
   [`${DIR}\\c.md`]: '# C\n\nCCC',
-  // 含本版本不支持的语法：载入后进入写盘保护
+  // 含图片：解析为纯文本占位徽章，恢复无感自动保存
   [`${DIR}\\img.md`]: '# 封面\n\n![配图](cover.png)\n',
+  // 解析降级样本：由用例内 mock 的未知节点驱动 degraded 分支
+  [`${DIR}\\degraded.md`]: '# 降级\n\n正文\n',
   // CRLF 行尾且以换行结尾：保存后风格必须保持
   [`${DIR}\\crlf.md`]: '# 回车\r\n\r\n正文\r\n',
 }
@@ -65,6 +67,8 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 }))
 
 import App from './App'
+import { MarkdownManager } from '@tiptap/markdown'
+import { createFileTab } from './utils/tabs'
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 
@@ -205,52 +209,83 @@ it('编辑当前标签：防抖后自动保存到该标签的文件', async () =
   expect(written[`${DIR}\\a.md`]).toBeUndefined()
 })
 
-// 回归：含不支持语法的文件，一次普通编辑不能把原文里的语法改写掉
-it('受保护文件编辑后不触发自动写盘，并给出状态提示', async () => {
+// 回归：预检测锁已下线，图片 / YAML Front Matter / 脚注 / 引用式链接都不再预判为写盘保护
+it('图片、YAML Front Matter 与脚注文档创建标签后 unsupportedReason 为 null', () => {
+  const contents = [
+    '# 封面\n\n![配图](cover.png)\n',
+    '---\ntitle: 示例\n---\n\n正文\n',
+    '正文[^1]\n\n[^1]: 脚注内容\n',
+    '[文档][doc]\n\n[doc]: ./doc.md\n',
+  ]
+  for (const content of contents) {
+    expect(createFileTab('sample.md', 'sample.md', content).unsupportedReason).toBeNull()
+  }
+})
+
+// 回归：含图片的文档恢复无感自动保存，图片语法无损写回
+it('含图片文档编辑后自动写盘，图片语法无损', async () => {
   await mountApp()
   await openFile(`${DIR}\\img.md`)
-  const banner = query('[role=status]')
-  expect(banner?.textContent).toContain('已暂停自动保存')
+  // 不再弹「不支持语法」提示，也不会暂停自动保存
+  expect(query('[role=status]')).toBeNull()
+  expect(editorText()).toBe('封面[图: 配图 | cover.png]')
   const pm = query<HTMLElement>('.ProseMirror')!
-  // 图片现在显示为纯文本占位徽章：向最后一个块追加文字，不依赖具体的段落结构
+  // 图片显示为纯文本占位徽章：向最后一个块追加文字，不依赖具体的段落结构
   await act(async () => {
     pm.lastElementChild!.appendChild(document.createTextNode('!'))
     await new Promise<void>((r) => setTimeout(r, 700))
   })
   await settle()
   expect(editorText()).toBe('封面[图: 配图 | cover.png]!')
-  expect(written[`${DIR}\\img.md`]).toBeUndefined()
-  // 切换标签触发的 flushPendingSave 同样不会写盘
-  await openFile(`${DIR}\\a.md`)
-  await openFile(`${DIR}\\img.md`)
-  expect(written[`${DIR}\\img.md`]).toBeUndefined()
+  expect(written[`${DIR}\\img.md`]).toBe('# 封面\n\n![配图](cover.png)!\n')
 })
 
-// 回归：受保护标签走「另存为」且目标仍是原文件时，写入的是被清洗过的内容，必须先确认覆盖
-it('受保护文件另存为回原文件时需要覆盖确认', async () => {
-  await mountApp()
-  await openFile(`${DIR}\\img.md`)
-  saveTarget = `${DIR}\\img.md`
-  targetExists = true
-  const saveCopy = [...host.querySelectorAll('button')].find(
-    (b) => b.textContent === '另存为副本…',
-  ) as HTMLElement | undefined
-  expect(saveCopy).toBeDefined()
-  await act(async () => {
-    saveCopy!.click()
-  })
-  await settle()
-  expect(host.textContent).toContain('覆盖已有文件？')
-  expect(written[`${DIR}\\img.md`]).toBeUndefined()
-  const overwrite = [...host.querySelectorAll('button')].find(
-    (b) => b.textContent === '覆盖',
-  ) as HTMLElement | undefined
-  await act(async () => {
-    overwrite!.click()
-  })
-  await settle()
-  // 未编辑过的标签保存的是原始文本（含图片语法），不会因降级显示而丢失内容
-  expect(written[`${DIR}\\img.md`]).toBe(FILES[`${DIR}\\img.md`])
+// 回归：真实解析降级（degraded）的标签仍受写盘保护，另存为回原文件必须先确认覆盖
+it('解析降级的文件另存为回原文件时需要覆盖确认', async () => {
+  // 用未知节点驱动严格校验失败、宽松载入成功，得到真实的 degraded 结果
+  const originalParse = MarkdownManager.prototype.parse
+  const parse = vi
+    .spyOn(MarkdownManager.prototype, 'parse')
+    .mockImplementation(function (this: MarkdownManager, md: string) {
+      if (typeof md === 'string' && md.includes('降级')) {
+        return {
+          type: 'doc',
+          content: [
+            { type: 'unknownNodeX' },
+            { type: 'paragraph', content: [{ type: 'text', text: '正文' }] },
+          ],
+        }
+      }
+      return originalParse.call(this, md)
+    })
+  try {
+    await mountApp()
+    await openFile(`${DIR}\\degraded.md`)
+    expect(query('[role=status]')?.textContent).toContain('已暂停自动保存')
+    saveTarget = `${DIR}\\degraded.md`
+    targetExists = true
+    const saveCopy = [...host.querySelectorAll('button')].find(
+      (b) => b.textContent === '另存为副本…',
+    ) as HTMLElement | undefined
+    expect(saveCopy).toBeDefined()
+    await act(async () => {
+      saveCopy!.click()
+    })
+    await settle()
+    expect(host.textContent).toContain('覆盖已有文件？')
+    expect(written[`${DIR}\\degraded.md`]).toBeUndefined()
+    const overwrite = [...host.querySelectorAll('button')].find(
+      (b) => b.textContent === '覆盖',
+    ) as HTMLElement | undefined
+    await act(async () => {
+      overwrite!.click()
+    })
+    await settle()
+    // 未编辑过的标签保存的是原始文本（含无法解析的原文），不会因降级显示而丢失内容
+    expect(written[`${DIR}\\degraded.md`]).toBe(FILES[`${DIR}\\degraded.md`])
+  } finally {
+    parse.mockRestore()
+  }
 })
 
 // 回归：编辑器统一输出 \n，不能因此把 CRLF 文件整体改写成 LF、或丢掉末尾换行

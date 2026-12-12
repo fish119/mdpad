@@ -48,7 +48,7 @@ import {
   samePath,
   toOpenTabRecords,
 } from './utils/tabs'
-import { detectSourceFormat, detectUnsupportedMarkdown, normalizeLineEndings, restoreSourceFormat } from './utils/markdownGuard'
+import { detectSourceFormat, normalizeLineEndings, restoreSourceFormat } from './utils/markdownGuard'
 import { useTabs } from './hooks/useTabs'
 import { useSavePipeline } from './hooks/useSavePipeline'
 
@@ -946,7 +946,7 @@ export default function App() {
         updateTab(existing.id, {
           lastSavedContent: md,
           dirty: false,
-          unsupportedReason: detectUnsupportedMarkdown(md),
+          unsupportedReason: null,
         })
         if (!getTab(tabId)) return true
         cancelPendingSave(tabId)
@@ -965,8 +965,8 @@ export default function App() {
         title: fileNameOf(finalPath),
         lastSavedContent: md,
         dirty: false,
-        // 新文件按实际写入的内容重新判定，通常不再处于写盘保护（行尾风格沿用写盘时的设置）
-        unsupportedReason: detectUnsupportedMarkdown(restoreSourceFormat(md, tab)),
+        // 写入的是当前编辑器内容，不再处于写盘保护（行尾风格沿用写盘时的设置）
+        unsupportedReason: null,
       })
       await refreshAll(workspacesRef.current)
       return true
@@ -1089,8 +1089,8 @@ export default function App() {
       lastSavedContent: newMd,
       dirty: false,
       externalChange: null,
-      // 外部版本可能带来 / 去掉不支持的语法，行尾风格也可能变化
-      unsupportedReason: detectUnsupportedMarkdown(newMd),
+      // 行尾风格可能变化；写盘保护状态由随后的重载结果重新判定
+      unsupportedReason: null,
       ...detectSourceFormat(newMd),
     })
     if (externalPromptRef.current?.tabId === tabId) hideExternalPrompt()
@@ -1436,7 +1436,7 @@ export default function App() {
           ) : null}
         </div>
 
-        {/* 写盘保护提示：含本版本不支持的语法 / 解析失败的文件，暂停自动保存并说明原因 */}
+        {/* 写盘保护提示：仅当解析降级 / 失败时暂停自动保存并说明原因 */}
         {activeTab?.unsupportedReason ? (
           <div
             role="status"
