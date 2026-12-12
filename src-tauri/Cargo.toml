@@ -1,6 +1,6 @@
 [package]
 name = "mdpad"
-version = "1.0.1"
+version = "1.0.2"
 description = "Portable local Markdown editor"
 authors = ["MDPad"]
 license = ""

@@ -694,7 +694,7 @@ export default function App() {
     if (!tab || !handle) return
     // 编辑器里若不是该标签的内容（尚未载入），不要用错误的选区覆盖快照
     if (loadedTabIdRef.current !== id) return
-    updateTab(id, {
+    updateTab(tab.id, {
       selection: handle.getSelection(),
       scrollTop: scrollRef.current?.scrollTop ?? tab.scrollTop,
     })

@@ -173,7 +173,7 @@ it('loadContent 部分内容无法解析时降级载入，失败时返回 failed
   expect(t.text()).toContain('封面')
   expect(t.onLoadError).not.toHaveBeenCalled()
   // 连宽松载入也失败：画布清空并如实报告
-  const parse = vi.spyOn(ed.markdown, 'parse').mockImplementation(() => {
+  const parse = vi.spyOn(ed.markdown!, 'parse').mockImplementation(() => {
     throw new Error('boom')
   })
   await act(async () => {

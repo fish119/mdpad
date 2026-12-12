@@ -95,6 +95,7 @@ function replaceDocContent(ed: Editor, md: string): LoadResult {
   try {
     // 严格校验未通过：退回宽松载入，能显示的内容尽量显示；被丢弃的语法由调用方提示用户并暂停自动保存，
     // 避免把被丢弃的内容写回原文件。载入前先清洗解析结果，保证交给编辑器的是结构合法的文档
+    if (!ed.markdown) return 'failed'
     const json = ed.markdown.parse(md) as { content?: unknown[] }
     const nodes = (Array.isArray(json.content) ? json.content : [])
       .map((item) => sanitizeParsedJson(ed.schema, item))
@@ -120,7 +121,9 @@ function resetUndoHistory(ed: Editor) {
   try {
     const { state } = ed
     // 'history$' 是 prosemirror-history（StarterKit 的 UndoRedo 所用）插件的固定 key
-    const plugin = state.plugins.find((item) => item.key === 'history$')
+    const plugin = state.plugins.find(
+      (item) => (item as unknown as { key?: string }).key === 'history$',
+    )
     if (!plugin) return
     const history = plugin.getState(state) as
       | (Record<string, unknown> & { done: { constructor: { empty: unknown } } })
