@@ -212,13 +212,13 @@ it('受保护文件编辑后不触发自动写盘，并给出状态提示', asyn
   const banner = query('[role=status]')
   expect(banner?.textContent).toContain('已暂停自动保存')
   const pm = query<HTMLElement>('.ProseMirror')!
-  // 降级载入后图片只剩 alt 文本「配图」：向最后一个块追加文字，不依赖具体的段落结构
+  // 图片现在显示为纯文本占位徽章：向最后一个块追加文字，不依赖具体的段落结构
   await act(async () => {
     pm.lastElementChild!.appendChild(document.createTextNode('!'))
     await new Promise<void>((r) => setTimeout(r, 700))
   })
   await settle()
-  expect(editorText()).toBe('封面配图!')
+  expect(editorText()).toBe('封面[图: 配图 | cover.png]!')
   expect(written[`${DIR}\\img.md`]).toBeUndefined()
   // 切换标签触发的 flushPendingSave 同样不会写盘
   await openFile(`${DIR}\\a.md`)

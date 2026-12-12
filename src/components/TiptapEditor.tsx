@@ -17,6 +17,11 @@ import {
   parseClipboard,
   type TableMatrix,
 } from '../utils/tableClipboard'
+import {
+  ImagePlaceholder,
+  imagePlaceholderText,
+  type ImagePlaceholderAttrs,
+} from '../extensions/imagePlaceholder'
 
 export interface TiptapEditorHandle {
   /** 取 editor 实例，供父组件做 TOC 订阅等 */
@@ -198,6 +203,8 @@ const extensions = [
   }),
   Code.extend({ excludes: '' }),
   Markdown,
+  // 图片占位：自研极简节点，只显示纯文本徽章，不加载真实图片
+  ImagePlaceholder,
   TableKit.configure({
     table: { resizable: true },
   }),
@@ -213,6 +220,10 @@ const extensions = [
 function nodeToText(node: PMNode): string {
   if (node.isText) return node.text ?? ''
   if (node.type.name === 'hardBreak') return '\n'
+  // 图片占位节点是叶子节点：复制到 Excel 时给出与徽章一致的纯文本
+  if (node.type.name === 'imagePlaceholder') {
+    return imagePlaceholderText(node.attrs as ImagePlaceholderAttrs)
+  }
   if (node.isLeaf) return ''
   let out = ''
   let first = true

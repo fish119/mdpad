@@ -126,6 +126,68 @@ it('任务列表可往返，文档结构合法', async () => {
   await t.unmount()
 })
 
+// P-0-1 回归：图片语法必须解析为纯文本占位徽章，alt / src / title 三属性往返不丢，
+// 且绝不渲染真实 <img>（零联网、零读盘）
+it('图片语法解析为纯文本占位徽章，往返无损且不渲染 img', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  const load = async (md: string) => {
+    let result: ReturnType<TiptapEditorHandle['loadContent']> = 'failed'
+    await act(async () => {
+      result = t.handle()!.loadContent(md, null)
+    })
+    return result
+  }
+
+  expect(await load('![封面](assets/cover.png "标题")')).toBe('ok')
+  expect(() => ed.state.doc.check()).not.toThrow()
+  // ProseMirror 会为“以原子节点结尾的段落”插入无 src 的光标 hack（ProseMirror-separator），
+  // 它不加载任何资源；这里断言不存在任何真实图片节点
+  expect(document.querySelector('.ProseMirror img:not(.ProseMirror-separator)')).toBeNull()
+  expect(document.querySelector('.ProseMirror img[src]')).toBeNull()
+  const placeholder = ed.state.doc.firstChild?.firstChild
+  expect(placeholder?.type.name).toBe('imagePlaceholder')
+  // atom：光标不能进入节点内部
+  expect(placeholder?.type.isAtom).toBe(true)
+  expect(placeholder?.attrs).toEqual({ src: 'assets/cover.png', alt: '封面', title: '标题' })
+  expect(t.text()).toContain('封面')
+  expect(t.text()).toContain('assets/cover.png')
+  expect(ed.getMarkdown()).toBe('![封面](assets/cover.png "标题")')
+
+  // 空 alt 且无 title：语法仍原样往返
+  expect(await load('![](a.png)')).toBe('ok')
+  expect(ed.state.doc.firstChild?.firstChild?.attrs).toEqual({ src: 'a.png', alt: '', title: '' })
+  expect(ed.getMarkdown()).toBe('![](a.png)')
+
+  // 含编码空格的相对路径不能被改写
+  expect(await load('![x](my%20pic.png)')).toBe('ok')
+  expect(ed.state.doc.firstChild?.firstChild?.attrs.src).toBe('my%20pic.png')
+  expect(ed.getMarkdown()).toBe('![x](my%20pic.png)')
+  await t.unmount()
+})
+
+it('在图片前后编辑文字后，图片语法保持不变', async () => {
+  const t = setup()
+  await t.mount('')
+  await act(async () => {
+    expect(t.handle()!.loadContent('前 ![封面](assets/cover.png "标题") 后', null)).toBe('ok')
+  })
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.commands.insertContent('开头')
+    ed.commands.setTextSelection(ed.state.doc.content.size - 1)
+    ed.commands.insertContent('结尾')
+  })
+  const md = ed.getMarkdown()
+  expect(md).toContain('开头前')
+  expect(md).toContain('![封面](assets/cover.png "标题")')
+  expect(md).toContain('后结尾')
+  expect(document.querySelector('.ProseMirror img:not(.ProseMirror-separator)')).toBeNull()
+  await t.unmount()
+})
+
 // 回归：切换标签后撤销，不能把上一篇文档的内容撤销进当前文档
 it('loadContent 之后撤销不会回到上一篇文档', async () => {
   const t = setup()
@@ -235,16 +297,23 @@ it('loadContent 部分内容无法解析时降级载入，失败时返回 failed
   const t = setup()
   await t.mount('# A\n\nAAA')
   const ed = t.handle()!.getEditor()!
-  // 独立成段的图片通不过严格校验：应退回宽松载入，正文照常显示，结果标记为降级
+  // 严格校验遇到未知节点：应退回宽松载入，正文照常显示，结果标记为降级
+  const parse = vi.spyOn(ed.markdown!, 'parse').mockImplementation(() => ({
+    type: 'doc',
+    content: [
+      { type: 'unknownNodeX' },
+      { type: 'paragraph', content: [{ type: 'text', text: '正文' }] },
+    ],
+  }))
   let result = 'failed' as ReturnType<TiptapEditorHandle['loadContent']>
   await act(async () => {
-    result = t.handle()!.loadContent('# 封面\n\n![配图](cover.png)\n', null)
+    result = t.handle()!.loadContent('# 降级\n\n正文\n', null)
   })
   expect(result).toBe('degraded')
-  expect(t.text()).toContain('封面')
+  expect(t.text()).toBe('正文')
   expect(t.onLoadError).not.toHaveBeenCalled()
   // 连宽松载入也失败：画布清空并如实报告
-  const parse = vi.spyOn(ed.markdown!, 'parse').mockImplementation(() => {
+  parse.mockImplementation(() => {
     throw new Error('boom')
   })
   await act(async () => {

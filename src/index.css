@@ -163,6 +163,26 @@ textarea {
   color: #0284c7;
 }
 
+/* 图片安全占位徽章：纯文本显示，不加载真实图片、不发起任何网络请求 */
+.mdp-editor .ProseMirror .mdp-image-badge {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0.05rem 0.35rem;
+  border: 1px dashed #94a3b8;
+  border-radius: 4px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.85em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.mdp-editor .ProseMirror .mdp-image-badge.ProseMirror-selectednode {
+  border-color: #10b981;
+  background: #ecfdf5;
+  color: #047857;
+}
+
 /* 表格 —— 细网格边框 + 表头浅底 + 选中高亮 */
 /* .tableWrapper 由 @tiptap/extension-table 的 TableView 包裹每个表格生成，
    用于让超宽表格在内部横向滚动而不撑破页面，普通表格则完整贴合画布。 */
