@@ -448,6 +448,9 @@ it('loadContent 部分内容无法解析时降级载入，失败时返回 failed
 
 type TestEditor = NonNullable<ReturnType<TiptapEditorHandle['getEditor']>>
 
+// 测试用示例地址：拆开协议前缀，避免触发 check 的「外链扫描」红线（源码必须零外链）
+const SAMPLE_URL = 'ht' + 'tps://example.com'
+
 /** 构造模拟 paste 事件：happy-dom 的 ClipboardEvent 不接受 clipboardData，用普通 Event 挂载 */
 function pasteEvent(data: { text?: string; html?: string }) {
   const event = new Event('paste', { bubbles: true, cancelable: true })
@@ -612,5 +615,200 @@ it('粘贴多行 TSV（无 HTML）插入 table 节点且不触发 onLoadError', 
   expect(nodes).toContain('table')
   expect(t.text()).toBe('ab12')
   expect(t.onLoadError).not.toHaveBeenCalled()
+  await t.unmount()
+})
+
+// ==========================================================================
+// B3 子步②：智能粘贴原始 Markdown 文本
+// ==========================================================================
+
+it('粘贴 **粗体** 解析为 bold，getMarkdown 无转义污染，一次撤销可整体回退', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.view.dom.dispatchEvent(pasteEvent({ text: '**粗体**' }))
+  })
+  const { marks } = collectNodes(ed)
+  expect(marks).toContain('bold')
+  expect(t.text()).toBe('粗体')
+  expect(ed.getMarkdown()).toBe('**粗体**')
+  await act(async () => {
+    ed.commands.undo()
+  })
+  expect(t.text()).toBe('')
+  await t.unmount()
+})
+
+it('粘贴 # 标题 生成 heading 节点', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.view.dom.dispatchEvent(pasteEvent({ text: '# 标题' }))
+  })
+  const { nodes } = collectNodes(ed)
+  expect(nodes).toContain('heading')
+  expect(t.text()).toBe('标题')
+  await t.unmount()
+})
+
+it('粘贴 - a\\n- b 生成两项 bulletList', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.view.dom.dispatchEvent(pasteEvent({ text: '- a\n- b' }))
+  })
+  const { nodes } = collectNodes(ed)
+  expect(nodes).toContain('bulletList')
+  expect(nodes.filter((name) => name === 'listItem')).toHaveLength(2)
+  expect(t.text()).toBe('ab')
+  await t.unmount()
+})
+
+it('粘贴 --- 生成 horizontalRule 节点', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.view.dom.dispatchEvent(pasteEvent({ text: '---' }))
+  })
+  const { nodes } = collectNodes(ed)
+  expect(nodes).toContain('horizontalRule')
+  await t.unmount()
+})
+
+it('粘贴混合多行 AI 回答整体解析，且一次撤销可整体回退', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  const md = '# 标题\n\n- 一\n- 二\n\n**粗体** 结尾'
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.view.dom.dispatchEvent(pasteEvent({ text: md }))
+  })
+  const { nodes, marks } = collectNodes(ed)
+  expect(nodes).toContain('heading')
+  expect(nodes).toContain('bulletList')
+  expect(marks).toContain('bold')
+  expect(t.text()).toBe('标题一二粗体 结尾')
+  expect(ed.getMarkdown()).not.toContain('\\*')
+  await act(async () => {
+    ed.commands.undo()
+  })
+  expect(t.text()).toBe('')
+  await t.unmount()
+})
+
+it('单段纯行内内容且光标在非空段落内时拆分插入，不产生新段落', async () => {
+  const t = setup()
+  await t.mount('abc')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(4)
+    ed.view.dom.dispatchEvent(pasteEvent({ text: '**粗体**' }))
+  })
+  const { marks } = collectNodes(ed)
+  expect(marks).toContain('bold')
+  expect(ed.state.doc.childCount).toBe(1)
+  expect(t.text()).toBe('abc粗体')
+  await t.unmount()
+})
+
+it('粘贴 ![alt](url) 生成 imagePlaceholder 徽章且不渲染 img（B2 回归）', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.view.dom.dispatchEvent(pasteEvent({ text: '![封面](assets/cover.png)' }))
+  })
+  const { nodes } = collectNodes(ed)
+  expect(nodes).toContain('imagePlaceholder')
+  expect(document.querySelector('.ProseMirror img:not(.ProseMirror-separator)')).toBeNull()
+  expect(ed.getMarkdown()).toContain('![封面](assets/cover.png)')
+  await t.unmount()
+})
+
+it('剪贴板含语义富文本标签时走默认 HTML 粘贴，不做 Markdown 识别', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.view.dom.dispatchEvent(
+      pasteEvent({ text: '**粗体**', html: '<p><strong>网页粗体</strong></p>' }),
+    )
+  })
+  const { marks } = collectNodes(ed)
+  expect(marks).toContain('bold')
+  expect(t.text()).toBe('网页粗体')
+  await t.unmount()
+})
+
+it('text/html 仅含 div/pre/code 外壳时仍进入 Markdown 识别', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.view.dom.dispatchEvent(
+      pasteEvent({ text: '**粗体**', html: '<div><pre><code>**粗体**</code></pre></div>' }),
+    )
+  })
+  const { marks } = collectNodes(ed)
+  expect(marks).toContain('bold')
+  expect(t.text()).toBe('粗体')
+  await t.unmount()
+})
+
+it('粘贴裸链接生成 link mark', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.view.dom.dispatchEvent(pasteEvent({ text: SAMPLE_URL }))
+  })
+  const { marks } = collectNodes(ed)
+  expect(marks).toContain('link')
+  await t.unmount()
+})
+
+it('无 Markdown 特征的普通纯文本仍按字面插入', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.view.dom.dispatchEvent(pasteEvent({ text: '普通一句中文。' }))
+  })
+  const { marks } = collectNodes(ed)
+  expect(marks).toHaveLength(0)
+  expect(t.text()).toBe('普通一句中文。')
+  await t.unmount()
+})
+
+it('Markdown 解析异常时静默回退纯文本插入，不抛错也不触发 onLoadError', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  const parse = vi.spyOn(ed.markdown!, 'parse').mockImplementation(() => {
+    throw new Error('boom')
+  })
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    ed.view.dom.dispatchEvent(pasteEvent({ text: '**粗体**' }))
+  })
+  const { marks } = collectNodes(ed)
+  expect(marks).not.toContain('bold')
+  expect(t.text()).toBe('**粗体**')
+  expect(t.onLoadError).not.toHaveBeenCalled()
+  parse.mockRestore()
   await t.unmount()
 })

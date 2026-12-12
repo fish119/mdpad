@@ -24,6 +24,7 @@ import {
   parseClipboard,
   type TableMatrix,
 } from '../utils/tableClipboard'
+import { hasMarkdownSyntax, hasSemanticRichTextHtml } from '../utils/markdownPaste'
 import {
   ImagePlaceholder,
   imagePlaceholderText,
@@ -355,6 +356,39 @@ function insertPlainText(ed: Editor, text: string, inCodeBlock: boolean): boolea
 }
 
 /**
+ * 智能粘贴（P-0-0）：把纯文本按 Markdown 解析后插入富文本。
+ * - 解析结果先经 sanitizeParsedJson 清洗，避免 schema 不认识的节点让文档不合法；
+ * - 单段纯行内节点且光标在非空段落内时拆出行内节点插入，避免意外换行；
+ * - 解析或插入异常时静默回退为纯文本字面插入，不阻塞粘贴。
+ * 只产生一次事务，保证一次 Ctrl+Z 可整体撤销。
+ */
+function insertMarkdown(ed: Editor, text: string): boolean {
+  try {
+    if (!ed.markdown) return insertPlainText(ed, text, false)
+    const json = ed.markdown.parse(text) as { content?: unknown[] }
+    const nodes = (Array.isArray(json.content) ? json.content : [])
+      .map((item) => sanitizeParsedJson(ed.schema, item))
+      .filter((node): node is PMNode => node !== null)
+    if (nodes.length === 0) return insertPlainText(ed, text, false)
+    const first = nodes[0]
+    const inlineOnly =
+      nodes.length === 1 &&
+      first.type.name === 'paragraph' &&
+      first.childCount > 0 &&
+      first.content.content.every((child) => child.isInline)
+    const { $from } = ed.state.selection
+    if (inlineOnly && $from.parent.type.name === 'paragraph' && $from.parent.content.size > 0) {
+      ed.view.dispatch(ed.state.tr.replaceSelection(new Slice(first.content, 0, 0)))
+      return true
+    }
+    ed.view.dispatch(ed.state.tr.replaceSelection(new Slice(Fragment.fromArray(nodes), 0, 0)))
+    return true
+  } catch {
+    return insertPlainText(ed, text, false)
+  }
+}
+
+/**
  * 把剪贴板矩阵构造成标准 Tiptap table JSON（table → tableRow → tableHeader/tableCell → paragraph → text）。
  * 不能走 HTML 字符串：`enableContentCheck` 会用「catch-all 未知节点」校验 HTML，
  * `<tbody>` 等外壳标签会被判成 Invalid HTML content，虽然表格能插入却误报内容错误。
@@ -436,9 +470,19 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
           if (!text) return false
           return insertPlainText(ed, text, inCodeBlock)
         }
-        const matrix = parseClipboard(dt?.getData('text/html') || null, text || null)
-        if (!matrix) return false
-        return ed.chain().insertContent(matrixToTableJson(matrix, { headerRow: true })).run()
+        // ② Excel 表格优先：剪贴板含 HTML <table> 或多行/含 \t 的 TSV 时仍插入干净表格
+        const html = dt?.getData('text/html') || ''
+        const matrix = parseClipboard(html || null, text || null)
+        if (matrix) {
+          return ed.chain().insertContent(matrixToTableJson(matrix, { headerRow: true })).run()
+        }
+        // ③ 非表格网页富文本（含 h1–h6 / strong / em / 列表 / 引用 / 带 href 链接）：
+        //    交给默认 HTML 粘贴，避免与富文本语义冲突
+        if (hasSemanticRichTextHtml(html)) return false
+        // ④ 纯文本命中明确 Markdown 特征：解析为富文本插入（异常静默回退字面粘贴）
+        if (hasMarkdownSyntax(text)) return insertMarkdown(ed, text)
+        // ⑤ 未命中：保持默认字面粘贴
+        return false
       },
       // Ctrl+Shift+V：仅置一次性标志，不阻止默认粘贴（由 handlePaste 消费后走纯文本分支）
       handleKeyDown: (_view, event) => {
