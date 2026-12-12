@@ -193,6 +193,8 @@ fn update_config<T>(mutate: impl FnOnce(&mut AppConfig) -> T) -> Result<T, Strin
 }
 
 /// 原子写入：先写同目录临时文件并落盘，再 rename 替换目标，避免写一半崩溃留下残缺文件。
+// 仅清理本函数自建的 .mdpad-*.tmp 临时文件，不涉及用户数据，故豁免删除禁令。
+#[allow(clippy::disallowed_methods)]
 fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let name = path.file_name().ok_or("无效路径")?.to_string_lossy();

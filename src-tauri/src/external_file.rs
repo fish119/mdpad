@@ -126,6 +126,8 @@ pub fn queue_cold_start(app: &AppHandle) {
 }
 
 #[cfg(test)]
+// 测试夹具均为单测自建的临时文件，不涉及任何用户数据，故豁免删除禁令。
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use std::fs;
 

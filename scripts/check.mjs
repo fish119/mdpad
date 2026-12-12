@@ -1,6 +1,7 @@
 // 马克本 (MDPad) 统一质量门禁
 // 用法：node scripts/check.mjs（或 npm run check）
-// 依次执行：TypeScript 类型检查 → oxlint → vitest run → cargo check → 外链扫描。
+// 依次执行：TypeScript 类型检查（tsc -b）→ 铁律红线文本扫描 → oxlint → vitest run → cargo check
+//          → cargo clippy 铁律禁令 → 外链扫描。
 // 完整输出写入 logs/check-<时间戳>.log，终端仅打印每步结论与首个错误，任一步失败则非零退出。
 // 工具路径一律使用项目本地 node_modules/.bin 下的二进制，禁止 npx。
 
@@ -15,6 +16,9 @@ const LOCAL = {
   oxlint: join(root, 'node_modules', '.bin', 'oxlint.cmd'),
   vitest: join(root, 'node_modules', '.bin', 'vitest.cmd'),
 }
+
+// 红线：禁止命令行调用 npx（统一项目本地二进制）。用拼接写法，避免本文件被自身扫描命中。
+const NPX_TOKEN = ['n', 'px'].join('')
 
 function timestamp() {
   const d = new Date()
@@ -57,6 +61,70 @@ function isAllowedUrl(u) {
   return false
 }
 
+// 剥掉注释，仅对「可执行代码」判定红线，避免说明性文字误伤。
+function stripCodeComments(text) {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\/\/.*$/, ''))
+    .join('\n')
+}
+
+// 铁律红线文本扫描：
+// - src-tauri/src/**：禁 C 盘数据目录 API、%APPDATA% / %LOCALAPPDATA%、C:\Users 字面量（注释同样拦截）
+// - scripts/** 与 package.json：禁 npx 调用（注释内的说明文字不算调用）
+function scanRedlines() {
+  const hits = []
+  const scanned = []
+
+  const rustFiles = collectFiles(join(root, 'src-tauri', 'src'))
+  const rustRules = [
+    { re: /\b(app_data_dir|app_local_data_dir|app_config_dir)\b/g, why: 'C 盘数据目录 API（铁律 1）' },
+    { re: /%(APPDATA|LOCALAPPDATA)%/gi, why: 'C 盘用户目录环境变量（铁律 1）' },
+    { re: /C:[\\/]{1,2}Users/gi, why: 'C 盘用户目录字面量（铁律 1）' },
+  ]
+  for (const file of rustFiles) {
+    let text
+    try {
+      text = readFileSync(file, 'utf8')
+    } catch {
+      continue
+    }
+    scanned.push(file)
+    text.split(/\r?\n/).forEach((line, idx) => {
+      for (const rule of rustRules) {
+        rule.re.lastIndex = 0
+        for (const m of line.matchAll(rule.re)) {
+          hits.push(`${file}:${idx + 1} -> ${m[0]}（${rule.why}）`)
+        }
+      }
+    })
+  }
+
+  const npxRe = new RegExp(`(?<![\\w./-])${NPX_TOKEN}(?![\\w-])`, 'i')
+  const codeFiles = [...collectFiles(join(root, 'scripts')), join(root, 'package.json')]
+  for (const file of codeFiles) {
+    let text
+    try {
+      text = readFileSync(file, 'utf8')
+    } catch {
+      continue
+    }
+    scanned.push(file)
+    stripCodeComments(text)
+      .split(/\r?\n/)
+      .forEach((line, idx) => {
+        if (npxRe.test(line)) hits.push(`${file}:${idx + 1} -> ${NPX_TOKEN} 调用（铁律 8：统一项目本地二进制）`)
+      })
+  }
+
+  const ok = hits.length === 0
+  const output = ok
+    ? `铁律红线扫描通过：未发现 C 盘数据目录 API / 环境变量 / 路径字面量 / ${NPX_TOKEN} 调用（扫描 ${scanned.length} 个文件）。`
+    : `发现 ${hits.length} 处铁律红线违规：\n${hits.map((h) => `  ${h}`).join('\n')}`
+  return { label: '铁律红线扫描', ok, status: ok ? 0 : 1, output }
+}
+
 function scanExternalLinks() {
   const files = [
     join(root, 'index.html'),
@@ -97,10 +165,16 @@ for (const [name, p] of Object.entries(LOCAL)) {
 }
 
 const steps = [
-  runStep('TypeScript 类型检查', `"${LOCAL.tsc}" --noEmit`, root),
+  runStep('TypeScript 类型检查（tsc -b）', `"${LOCAL.tsc}" -b`, root),
+  scanRedlines(),
   runStep('oxlint', `"${LOCAL.oxlint}"`, root),
   runStep('vitest run', `"${LOCAL.vitest}" run`, root),
   runStep('cargo check', 'cargo check', join(root, 'src-tauri')),
+  runStep(
+    'cargo clippy 铁律禁令',
+    'cargo clippy --all-targets -- -D clippy::disallowed_methods',
+    join(root, 'src-tauri'),
+  ),
   scanExternalLinks(),
 ]
 

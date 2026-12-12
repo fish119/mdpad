@@ -1,0 +1,14 @@
+# 马克本 (MDPad) clippy 铁律禁令
+# 仅通过 check.mjs 的 `-D clippy::disallowed_methods` 对下列 API 硬报错，不开启全局 -D warnings。
+# 1. 用户数据删除必须走 trash crate 移入回收站，禁止永久物理删除。
+# 2. 便携版禁止任何指向 C 盘用户目录（%APPDATA% / %LOCALAPPDATA%）的数据目录 API。
+# 注：存量仅「原子写临时文件清理 / 单测夹具清理」用局部 #[allow] 豁免，其余一律硬报错。
+
+disallowed-methods = [
+  { path = "std::fs::remove_file", reason = "删除用户文件必须走 trash crate 移入回收站（铁律 3）" },
+  { path = "std::fs::remove_dir_all", reason = "删除用户目录必须走 trash crate 移入回收站（铁律 3）" },
+  { path = "std::fs::remove_dir", reason = "删除用户目录必须走 trash crate 移入回收站（铁律 3）" },
+  { path = "tauri::path::PathResolver::app_data_dir", reason = "禁止写入 C 盘用户目录，便携数据目录由 exe 同级 data/ 计算（铁律 1）" },
+  { path = "tauri::path::PathResolver::app_local_data_dir", reason = "禁止写入 C 盘用户目录，便携数据目录由 exe 同级 data/ 计算（铁律 1）" },
+  { path = "tauri::path::PathResolver::app_config_dir", reason = "禁止写入 C 盘用户目录，便携数据目录由 exe 同级 data/ 计算（铁律 1）" },
+]
