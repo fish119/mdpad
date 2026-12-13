@@ -23,6 +23,8 @@ let restore: {
   activeTabPath: string | null
 } = { tabs: [], skipped: 0, activeTabPath: null }
 const written: Record<string, string> = {}
+/** 捕获 App 订阅的 Tauri 事件回调，便于在用例里模拟退出等事件 */
+const listeners: Record<string, (event: { payload: unknown }) => void> = {}
 /** 可变的另存为结果与「目标是否已存在」结果 */
 let saveTarget: string | null = null
 let targetExists = false
@@ -44,6 +46,7 @@ vi.mock('./api', async (importOriginal) => {
     takePendingOpenFile: async () => null,
     getOpenTabs: async () => restore,
     setOpenTabs: async () => {},
+    setWatchedFiles: vi.fn(async () => {}),
     pathExists: async () => targetExists,
     removeWorkspace: async () => [],
     listSystemFonts: async () => [],
@@ -59,15 +62,20 @@ vi.mock('@tauri-apps/api/webview', () => ({
   getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }),
 }))
 vi.mock('@tauri-apps/api/event', () => ({
-  listen: async () => () => {},
+  listen: async (name: string, cb: (event: { payload: unknown }) => void) => {
+    listeners[name] = cb
+    return () => {}
+  },
 }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({
-  open: async () => null,
-  save: async () => saveTarget,
+  open: vi.fn(async () => null),
+  save: vi.fn(async () => saveTarget),
 }))
 
 import App from './App'
 import { MarkdownManager } from '@tiptap/markdown'
+import { open } from '@tauri-apps/plugin-dialog'
+import { setWatchedFiles } from './api'
 import { createFileTab } from './utils/tabs'
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
@@ -299,4 +307,106 @@ it('CRLF 文件保存后行尾风格与末尾换行保持不变', async () => {
   })
   await settle()
   expect(written[`${DIR}\\crlf.md`]).toBe('# 回车\r\n\r\n正文!\r\n')
+})
+
+/** 快速制造未保存修改：30ms 内不会触发 500ms 防抖自动保存 */
+async function makeDirty() {
+  const pm = query<HTMLElement>('.ProseMirror')!
+  await act(async () => {
+    pm.querySelector('p:last-child')!.appendChild(document.createTextNode('!'))
+    await new Promise<void>((r) => setTimeout(r, 30))
+  })
+}
+
+/** 依次按下 Ctrl+N/O/S，用于验证弹窗期间的全局快捷键守卫 */
+async function pressGlobalShortcuts() {
+  await act(async () => {
+    for (const key of ['n', 'o', 's']) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true }))
+    }
+  })
+  await settle()
+}
+
+// 回归：退出确认弹窗期间全局快捷键不产生任何副作用（P-2 / M-13）
+it('退出确认弹窗打开时 Ctrl+N/O/S 均不执行', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  await act(async () => {
+    listeners['app:exit-requested']?.({ payload: null })
+  })
+  await settle()
+  expect(host.textContent).toContain('退出前保存更改？')
+  vi.mocked(open).mockClear()
+  await pressGlobalShortcuts()
+  // 不新建标签、不打开系统文件框、不弹出未保存确认
+  expect(tabTitles()).toEqual(['a.md'])
+  expect(vi.mocked(open)).not.toHaveBeenCalled()
+  expect(host.textContent).not.toContain('保存未保存的更改？')
+  expect(host.textContent).toContain('退出前保存更改？')
+})
+
+// 回归：关闭未保存标签的确认弹窗同样短路全局快捷键
+it('未保存确认弹窗打开时 Ctrl+N/O/S 均不执行', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  const closeBtn = host.querySelector<HTMLElement>('[role=tab] button[title="关闭标签"]')!
+  await act(async () => {
+    closeBtn.click()
+  })
+  await settle()
+  expect(host.textContent).toContain('保存未保存的更改？')
+  vi.mocked(open).mockClear()
+  await pressGlobalShortcuts()
+  expect(tabTitles()).toEqual(['a.md'])
+  expect(vi.mocked(open)).not.toHaveBeenCalled()
+  expect(host.textContent).toContain('保存未保存的更改？')
+})
+
+// 回归：外部变更自动重载提示期间全局快捷键不产生副作用
+it('外部变更提示期间 Ctrl+N/O/S 均不执行', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  FILES[`${DIR}\\a.md`] = '# A\n\nAAA2'
+  try {
+    await act(async () => {
+      listeners['fs://file-changed']?.({ payload: `${DIR}\\a.md` })
+    })
+    await settle()
+    expect(host.textContent).toContain('已被外部修改，已重新加载')
+    vi.mocked(open).mockClear()
+    await pressGlobalShortcuts()
+    expect(tabTitles()).toEqual(['a.md'])
+    expect(vi.mocked(open)).not.toHaveBeenCalled()
+  } finally {
+    FILES[`${DIR}\\a.md`] = '# A\n\nAAA'
+  }
+})
+
+// 回归：工作区外打开的文件同样被登记监听，外部修改后自动重载并提示
+it('工作区外文件外部变更自动重载并提示', async () => {
+  const outside = 'E:\\outside\\x.md'
+  FILES[outside] = '# X\n\nXXX'
+  try {
+    await mountApp()
+    await act(async () => {
+      listeners['open-external-file']?.({ payload: outside })
+    })
+    await settle()
+    expect(tabTitles()).toEqual(['x.md'])
+    expect(editorText()).toBe('XXXX')
+    // 已打开的工作区外文件必须交给后端单独监听
+    expect(vi.mocked(setWatchedFiles).mock.calls.at(-1)?.[0] ?? []).toContain(outside)
+    FILES[outside] = '# X\n\nXXX2'
+    await act(async () => {
+      listeners['fs://file-changed']?.({ payload: outside })
+    })
+    await settle()
+    expect(host.textContent).toContain('已被外部修改，已重新加载')
+    expect(editorText()).toBe('XXXX2')
+  } finally {
+    delete FILES[outside]
+  }
 })

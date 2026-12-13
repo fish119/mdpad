@@ -23,6 +23,7 @@ import {
   renameEntry,
   scanDir,
   setOpenTabs,
+  setWatchedFiles,
   takePendingOpenFile,
   writeFile,
 } from './api'
@@ -423,6 +424,16 @@ export default function App() {
     ).catch(() => {})
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [bootReady, persistKey])
+
+  // 已打开文件的路径集合（排序去重后拼成稳定 key）：
+  // 工作区内文件已由工作区监听覆盖，工作区外打开的单文件需后端额外监听，否则外部修改无任何提示
+  const watchedFilesKey = [...new Set(tabs.map((t) => t.path).filter((p): p is string => p !== null))]
+    .sort()
+    .join('\n')
+  useEffect(() => {
+    if (!bootReady) return
+    void setWatchedFiles(watchedFilesKey === '' ? [] : watchedFilesKey.split('\n')).catch(() => {})
+  }, [bootReady, watchedFilesKey])
 
   async function refreshAll(list: Workspace[]) {
     const next: Record<string, TreeNode[]> = {}
@@ -1245,29 +1256,43 @@ export default function App() {
   // ==========================================================================
   // 快捷键
   // ==========================================================================
+  /** 快捷键处理器每次渲染刷新到 ref，监听只注册一次，无需随任意 state 重绑 */
+  const shortcutActionsRef = useRef({ handleNewDraft, handleOpenFileDialog, saveActive })
+  /** 弹窗 / 外部变更提示开启时短路全局快捷键（M-13）；经 ref 读取最新值，避免闭包陈旧 */
+  const shortcutBlockedRef = useRef(false)
+  useEffect(() => {
+    shortcutActionsRef.current = { handleNewDraft, handleOpenFileDialog, saveActive }
+    shortcutBlockedRef.current =
+      dialog !== null ||
+      prompt !== null ||
+      externalPrompt !== null ||
+      settingsOpen ||
+      exitGuardCount !== null ||
+      guard !== null ||
+      notice !== null
+  })
+
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      // Ctrl/Cmd + N：新建草稿
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
-        e.preventDefault()
-        void handleNewDraft()
-        return
-      }
-      // Ctrl/Cmd + O：系统打开文件框
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
-        e.preventDefault()
-        void handleOpenFileDialog()
-        return
-      }
-      // Ctrl/Cmd + S：立即保存
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault()
-        void saveActive()
-      }
+      // 长按不重复触发（G5）
+      if (e.repeat) return
+      if (!(e.ctrlKey || e.metaKey)) return
+      const key = e.key.toLowerCase()
+      if (key !== 'n' && key !== 'o' && key !== 's') return
+      // 必须先阻断 WebView2 的浏览器加速键（Ctrl+O 打开文件 / Ctrl+S 保存页面）：
+      // 若按弹窗状态提前 return，原生行为会漏出去
+      e.preventDefault()
+      // 任一模态（含外部变更提示）开启时不执行应用内动作；右键菜单不算模态，不拦截
+      if (shortcutBlockedRef.current) return
+      const actions = shortcutActionsRef.current
+      if (key === 'n') void actions.handleNewDraft()
+      else if (key === 'o') void actions.handleOpenFileDialog()
+      else void actions.saveActive()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
+    // 捕获阶段注册：先于编辑器等内部处理器拿到按键，保证弹窗期间不产生任何副作用
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
 
   // ==========================================================================
   // TOC 点击跳转：在 ProseMirror 内查找对应 heading 的 DOM 并平滑滚动
