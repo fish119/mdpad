@@ -70,6 +70,7 @@ pub fn run() {
             fs::set_editor_content_width_percent,
             fs::get_open_tabs,
             fs::set_open_tabs,
+            watcher::set_watched_files,
             exit_app,
         ])
         // 关闭拦截：未保存确认统一交给前端汇总弹窗（app:exit-requested），前端裁决后调用 exit_app 放行。

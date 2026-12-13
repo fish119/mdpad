@@ -94,6 +94,11 @@ export function setOpenTabs(tabs: OpenTabRecord[], activeTabPath: string | null)
   return invoke('set_open_tabs', { tabs, activeTabPath })
 }
 
+/** 同步已打开文件路径给后端：工作区外打开的文件需单独监听外部变更 */
+export function setWatchedFiles(paths: string[]): Promise<void> {
+  return invoke('set_watched_files', { paths })
+}
+
 /** 前端完成「未保存汇总确认」后调用，放行一次窗口关闭请求 */
 export function exitApp(): Promise<void> {
   return invoke('exit_app')

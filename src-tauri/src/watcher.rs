@@ -32,6 +32,8 @@ pub struct WatcherState {
     self_writes: Mutex<HashMap<String, SelfWrite>>,
     /// 当前已监听的工作区根目录（小写规范化），用于过滤不属于工作区的 path-removed 误报
     watch_roots: Mutex<Vec<String>>,
+    /// 前端已打开、但不在任何工作区内的单个文件（小写规范化 → 原始路径），需单独监听
+    watched_files: Mutex<HashMap<String, PathBuf>>,
 }
 
 impl WatcherState {
@@ -40,6 +42,7 @@ impl WatcherState {
             watcher: Mutex::new(None),
             self_writes: Mutex::new(HashMap::new()),
             watch_roots: Mutex::new(Vec::new()),
+            watched_files: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -64,12 +67,25 @@ fn is_openable_text(path_str: &str) -> bool {
 }
 
 /// 路径是否位于某个已监听的工作区根目录内（或就是根目录本身）。
-fn is_under_watch_roots(state: &WatcherState, path_str: &str) -> bool {
-    let key = key_of(Path::new(path_str));
-    let roots = state.watch_roots.lock().unwrap();
+fn is_under_roots(roots: &[String], key: &str) -> bool {
     roots
         .iter()
         .any(|root| key == *root || key.starts_with(&format!("{root}\\")))
+}
+
+fn is_under_watch_roots(state: &WatcherState, path_str: &str) -> bool {
+    let key = key_of(Path::new(path_str));
+    let roots = state.watch_roots.lock().unwrap();
+    is_under_roots(&roots, &key)
+}
+
+/// 路径是否是前端注册监听的工作区外单个文件。
+fn is_watched_file(state: &WatcherState, path_str: &str) -> bool {
+    state
+        .watched_files
+        .lock()
+        .unwrap()
+        .contains_key(&key_of(Path::new(path_str)))
 }
 
 /// 记录本应用发起的一次写盘，供 notify 回环抑制使用。
@@ -142,8 +158,46 @@ pub fn reconfigure_watcher(app: &AppHandle, workspaces: &[Workspace]) {
             }
         }
     }
+
+    // 工作区外打开的单文件：其所在目录不在监听范围内，需按文件单独监听，
+    // 否则外部修改不会有任何提示（工作区内文件已被递归监听覆盖，跳过）。
+    {
+        let files = state.watched_files.lock().unwrap();
+        for (key, path) in files.iter() {
+            if !is_under_roots(&roots, key) {
+                let _ = watcher.watch(path, RecursiveMode::NonRecursive);
+            }
+        }
+    }
+
     *state.watch_roots.lock().unwrap() = roots;
     *guard = Some(watcher);
+}
+
+/// 前端同步「已打开文件」列表：工作区外打开的文件需单独监听外部变更。
+/// 集合未变化时直接返回，避免频繁重建 watcher。
+#[tauri::command]
+pub fn set_watched_files(app: AppHandle, paths: Vec<String>) {
+    let state: State<WatcherState> = app.state();
+
+    let mut next: HashMap<String, PathBuf> = HashMap::new();
+    for p in paths {
+        if !is_openable_text(&p) {
+            continue;
+        }
+        let path = PathBuf::from(&p);
+        if path.is_file() {
+            next.insert(key_of(&path), path);
+        }
+    }
+
+    if *state.watched_files.lock().unwrap() == next {
+        return;
+    }
+    *state.watched_files.lock().unwrap() = next;
+
+    let workspaces = crate::fs::list_workspaces().unwrap_or_default();
+    reconfigure_watcher(&app, &workspaces);
 }
 
 /// 处理单条 notify 事件，按需向前端发射：
@@ -171,11 +225,11 @@ fn handle_event(app: &AppHandle, res: Result<Event, notify::Error>) {
     for path in &event.paths {
         let path_str = path.to_string_lossy().into_owned();
 
-        if is_tree_event {
+        if is_tree_event && is_under_watch_roots(&state, &path_str) {
             tree_changed = true;
         }
         if is_remove_event
-            && is_under_watch_roots(&state, &path_str)
+            && (is_under_watch_roots(&state, &path_str) || is_watched_file(&state, &path_str))
             && !is_self_remove(&state, &path_str)
         {
             let _ = app.emit("fs://path-removed", &path_str);
