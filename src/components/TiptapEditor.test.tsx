@@ -2,6 +2,7 @@
 import { act, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
+import { CellSelection, TableMap } from '@tiptap/pm/tables'
 import { TiptapEditor, type TiptapEditorHandle } from './TiptapEditor'
 
 afterEach(() => {
@@ -810,5 +811,118 @@ it('Markdown 解析异常时静默回退纯文本插入，不抛错也不触发 
   expect(t.text()).toBe('**粗体**')
   expect(t.onLoadError).not.toHaveBeenCalled()
   parse.mockRestore()
+  await t.unmount()
+})
+
+// ==========================================================================
+// B4 #4：编辑区右键菜单（剪切 / 复制 / 复制 Markdown 源码 / 粘贴）
+// ==========================================================================
+
+/** 右键菜单按钮按文案取，避免依赖 DOM 顺序 */
+function menuButton(label: string): HTMLButtonElement {
+  const found = Array.from(document.querySelectorAll('button')).find(
+    (button) => button.textContent === label,
+  )
+  if (!(found instanceof HTMLButtonElement)) throw new Error(`menu button not found: ${label}`)
+  return found
+}
+
+/** 在编辑器 DOM 上派发右键事件，返回该事件以便断言默认菜单被屏蔽 */
+async function openEditorMenu(ed: TestEditor) {
+  const event = new MouseEvent('contextmenu', {
+    bubbles: true,
+    cancelable: true,
+    clientX: 24,
+    clientY: 24,
+  })
+  await act(async () => {
+    ed.view.dom.dispatchEvent(event)
+  })
+  return event
+}
+
+/** 覆盖 navigator.clipboard，返回 writeText 以便断言复制内容 */
+function mockClipboard() {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  const readText = vi.fn().mockResolvedValue('')
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText, readText },
+  })
+  return { writeText, readText }
+}
+
+it('有选区时右键菜单四项可用，复制 Markdown 源码输出未转义源码', async () => {
+  const { writeText } = mockClipboard()
+  const t = setup()
+  await t.mount(`**粗体** 与 [链接](${SAMPLE_URL})`)
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection({ from: 1, to: ed.state.doc.content.size - 1 })
+  })
+
+  const event = await openEditorMenu(ed)
+  // 默认右键菜单（含「检查」）必须被屏蔽
+  expect(event.defaultPrevented).toBe(true)
+  expect(menuButton('剪切').disabled).toBe(false)
+  expect(menuButton('复制').disabled).toBe(false)
+  expect(menuButton('复制 Markdown 源码').disabled).toBe(false)
+  expect(menuButton('粘贴').disabled).toBe(false)
+
+  await act(async () => {
+    menuButton('复制 Markdown 源码').click()
+  })
+  expect(writeText).toHaveBeenCalledTimes(1)
+  const md = String(writeText.mock.calls[0][0])
+  expect(md).toContain('**粗体**')
+  expect(md).toContain(`[链接](${SAMPLE_URL})`)
+  // 复制后菜单关闭
+  expect(document.querySelectorAll('button').length).toBe(0)
+  await t.unmount()
+})
+
+it('无选区时右键菜单仍弹出，仅「粘贴」可用', async () => {
+  mockClipboard()
+  const t = setup()
+  await t.mount('abc')
+  const ed = t.handle()!.getEditor()!
+  await act(async () => {
+    ed.commands.setTextSelection(2)
+  })
+
+  await openEditorMenu(ed)
+  expect(menuButton('剪切').disabled).toBe(true)
+  expect(menuButton('复制').disabled).toBe(true)
+  expect(menuButton('复制 Markdown 源码').disabled).toBe(true)
+  expect(menuButton('粘贴').disabled).toBe(false)
+  await t.unmount()
+})
+
+it('表格选区右键「复制 Markdown 源码」输出 | 表格语法而非 TSV', async () => {
+  const { writeText } = mockClipboard()
+  const t = setup()
+  await t.mount('| a | b |\n| --- | --- |\n| 1 | 2 |')
+  const ed = t.handle()!.getEditor()!
+  const table = ed.state.doc.firstChild!
+  expect(table.type.name).toBe('table')
+  const map = TableMap.get(table)
+  // table 节点位于位置 0，内容起点为 1；map 里存的是相对表格内容起点的 cell 位置
+  const tableStart = 1
+  await act(async () => {
+    const $anchor = ed.state.doc.resolve(tableStart + map.map[0])
+    const $head = ed.state.doc.resolve(tableStart + map.map[3])
+    ed.view.dispatch(ed.state.tr.setSelection(new CellSelection($anchor, $head)))
+  })
+  expect(ed.state.selection).toBeInstanceOf(CellSelection)
+
+  await openEditorMenu(ed)
+  await act(async () => {
+    menuButton('复制 Markdown 源码').click()
+  })
+  expect(writeText).toHaveBeenCalledTimes(1)
+  const md = String(writeText.mock.calls[0][0])
+  expect(md).toContain('| a')
+  expect(md).toContain('| 1')
+  expect(md).not.toContain('\t')
   await t.unmount()
 })

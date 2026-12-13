@@ -423,6 +423,87 @@ function cellInlineContent(cell: string): JSONContent[] | undefined {
   return content.length > 0 ? content : undefined
 }
 
+/**
+ * 当前选区 -> Markdown 源码（右键「复制 Markdown 源码」）。
+ * - 表格选区（CellSelection）：把选中的行列重新包回 table 节点，输出 `| a | b |` 语法，不走 TSV；
+ * - 其余选区：按顶层块收集，行内节点包裹成段落，保证构造出的 doc 结构合法；
+ * - 序列化异常或结果为空时回退纯文本，保证菜单动作不会无声失败。
+ */
+function selectionToMarkdown(ed: Editor): string {
+  const sel = ed.state.selection
+  const schema = ed.schema
+  try {
+    let blocks: PMNode[] = []
+    if (sel instanceof CellSelection) {
+      const content = sel.content().content
+      const first = content.firstChild
+      // 整表选区时 content 里已经是 table 节点，行列选区则是一串 tableRow
+      const table =
+        first && first.type.name === 'table'
+          ? first
+          : schema.nodes.table.createAndFill(null, content)
+      if (table) blocks = [table]
+    } else {
+      let inline: PMNode[] = []
+      const flushInline = () => {
+        if (inline.length === 0) return
+        blocks.push(schema.nodes.paragraph.create(null, Fragment.fromArray(inline)))
+        inline = []
+      }
+      sel.content().content.forEach((node) => {
+        if (node.isInline) {
+          inline.push(node)
+          return
+        }
+        flushInline()
+        blocks.push(node)
+      })
+      flushInline()
+    }
+    if (blocks.length === 0) return ''
+    const doc = schema.nodes.doc.create(null, blocks)
+    const md = ed.markdown?.serialize(doc.toJSON() as JSONContent) ?? ''
+    const trimmed = md.trim()
+    if (trimmed) return trimmed
+  } catch {
+    // 落到纯文本兜底
+  }
+  return selectionToPlainText(ed)
+}
+
+/** 选区纯文本兜底：表格选区沿用 TSV，其余按块取文本 */
+function selectionToPlainText(ed: Editor): string {
+  const sel = ed.state.selection
+  if (sel instanceof CellSelection) return matrixToTsv(cellSelectionToMatrix(sel))
+  const content = sel.content().content
+  return content.textBetween(0, content.size, '\n', (leaf) =>
+    leaf.type.name === 'imagePlaceholder'
+      ? imagePlaceholderText(leaf.attrs as ImagePlaceholderAttrs)
+      : '',
+  )
+}
+
+/**
+ * 右键菜单「粘贴」：程序化读取只能拿到 text/plain，按与 Ctrl+V 相同的优先级处理
+ * （代码块纯文本 -> 表格矩阵 -> Markdown 语法 -> 字面文本）。
+ */
+function pasteTextLikeCtrlV(ed: Editor, text: string): void {
+  if (isSelectionInCodeBlock(ed)) {
+    insertPlainText(ed, text, true)
+    return
+  }
+  const matrix = parseClipboard(null, text)
+  if (matrix) {
+    ed.chain().insertContent(matrixToTableJson(matrix, { headerRow: true })).run()
+    return
+  }
+  if (hasMarkdownSyntax(text)) {
+    insertMarkdown(ed, text)
+    return
+  }
+  insertPlainText(ed, text, false)
+}
+
 export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function TiptapEditor(
   { initialContent, onReady, onChange, onLoadError },
   ref,
@@ -442,6 +523,15 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
   const forcePlainPasteRef = useRef(false)
   const forcePlainTimerRef = useRef<number | null>(null)
   const [tableBtn, setTableBtn] = useState<{ top: number; left: number } | null>(null)
+  /** 编辑区右键菜单（#4）：位置 + 打开时选区是否非空（决定剪切/复制/复制源码是否可用） */
+  const [editorMenu, setEditorMenu] = useState<{
+    x: number
+    y: number
+    hasSelection: boolean
+  } | null>(null)
+  /** 右键菜单操作的温和提示（剪贴板权限被拒等），不弹窗打断输入 */
+  const [menuHint, setMenuHint] = useState<string | null>(null)
+  const menuHintTimerRef = useRef<number | null>(null)
 
   const editor = useEditor({
     extensions,
@@ -510,6 +600,18 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
           }
           return true
         },
+        // 编辑区右键：屏蔽 WebView2 默认菜单（含「检查」），改弹自研极简菜单（#4 / #8）
+        contextmenu: (_view, event) => {
+          const ed = editorRef.current
+          if (!ed || ed.isDestroyed) return false
+          event.preventDefault()
+          setEditorMenu({
+            x: Math.min(event.clientX, Math.max(4, window.innerWidth - 190)),
+            y: Math.min(event.clientY, Math.max(4, window.innerHeight - 152)),
+            hasSelection: !ed.state.selection.empty,
+          })
+          return true
+        },
       },
     },
     onCreate: ({ editor: instance }) => {
@@ -531,12 +633,32 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
     editorRef.current = editor
   }, [editor])
 
-  // 卸载时清掉 Ctrl+Shift+V 的兜底复位定时器
+  // 卸载时清掉 Ctrl+Shift+V 的兜底复位定时器与右键菜单提示定时器
   useEffect(() => {
     return () => {
       if (forcePlainTimerRef.current !== null) window.clearTimeout(forcePlainTimerRef.current)
+      if (menuHintTimerRef.current !== null) window.clearTimeout(menuHintTimerRef.current)
     }
   }, [])
+
+  // 右键菜单开启期间：点击别处 / Esc / 滚动 / 窗口尺寸变化均关闭
+  useEffect(() => {
+    if (!editorMenu) return
+    const close = () => setEditorMenu(null)
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close()
+    }
+    window.addEventListener('mousedown', close)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('mousedown', close)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
+    }
+  }, [editorMenu])
 
   /** 消费一次性「强制纯文本」标志：命中后立即复位并清掉兜底定时器。 */
   function consumeForcePlainPaste(): boolean {
@@ -613,6 +735,64 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
     await writeClipboard(tableNodeToMatrix(found.node), hasHeader)
   }
 
+  /** 温和提示：剪贴板被拒等场景，用短提示替代弹窗 */
+  function showMenuHint(message: string) {
+    setMenuHint(message)
+    if (menuHintTimerRef.current !== null) window.clearTimeout(menuHintTimerRef.current)
+    menuHintTimerRef.current = window.setTimeout(() => {
+      setMenuHint(null)
+      menuHintTimerRef.current = null
+    }, 2600)
+  }
+
+  /** 剪切 / 复制：走原生命令，保留 ProseMirror 与表格选区既有的 copy / cut 处理（零权限弹窗） */
+  function runEditorCommand(command: 'cut' | 'copy') {
+    const ed = editor
+    setEditorMenu(null)
+    if (!ed || ed.isDestroyed) return
+    // 菜单按钮的 mousedown 已 preventDefault，这里再确保焦点回到编辑器
+    ed.view.focus()
+    let ok = false
+    try {
+      ok = document.execCommand(command)
+    } catch {
+      ok = false
+    }
+    if (!ok) {
+      showMenuHint(command === 'cut' ? '剪切失败，请使用 Ctrl+X' : '复制失败，请使用 Ctrl+C')
+    }
+  }
+
+  /** 复制 Markdown 源码：选区（含表格选区）序列化为 Markdown 后写入系统剪贴板 */
+  async function copyMarkdownSource() {
+    const ed = editor
+    setEditorMenu(null)
+    if (!ed || ed.isDestroyed) return
+    const md = selectionToMarkdown(ed)
+    try {
+      await navigator.clipboard.writeText(md)
+    } catch {
+      showMenuHint('复制失败，请使用 Ctrl+C')
+    }
+  }
+
+  /** 粘贴：读取剪贴板纯文本，按与 Ctrl+V 相同的优先级插入；权限被拒时提示改用 Ctrl+V */
+  async function pasteFromMenu() {
+    const ed = editor
+    setEditorMenu(null)
+    if (!ed || ed.isDestroyed) return
+    let text: string
+    try {
+      text = await navigator.clipboard.readText()
+    } catch {
+      showMenuHint('无法读取剪贴板，请使用 Ctrl+V 粘贴')
+      return
+    }
+    if (!text) return
+    ed.view.focus()
+    pasteTextLikeCtrlV(ed, text)
+  }
+
   if (!editor) return null
 
   return (
@@ -633,6 +813,54 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
         >
           复制为 Excel
         </button>
+      ) : null}
+      {editorMenu ? (
+        <div
+          className="fixed z-50 min-w-44 rounded-md border border-slate-200 bg-white py-1 shadow-lg"
+          style={{ left: editorMenu.x, top: editorMenu.y }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            disabled={!editorMenu.hasSelection}
+            onClick={() => runEditorCommand('cut')}
+            onMouseDown={(e) => e.preventDefault()}
+            className="block w-full px-3 py-1.5 text-left text-sm text-slate-700 enabled:hover:bg-slate-100 disabled:cursor-default disabled:text-slate-300"
+          >
+            剪切
+          </button>
+          <button
+            type="button"
+            disabled={!editorMenu.hasSelection}
+            onClick={() => runEditorCommand('copy')}
+            onMouseDown={(e) => e.preventDefault()}
+            className="block w-full px-3 py-1.5 text-left text-sm text-slate-700 enabled:hover:bg-slate-100 disabled:cursor-default disabled:text-slate-300"
+          >
+            复制
+          </button>
+          <button
+            type="button"
+            disabled={!editorMenu.hasSelection}
+            onClick={() => void copyMarkdownSource()}
+            onMouseDown={(e) => e.preventDefault()}
+            className="block w-full px-3 py-1.5 text-left text-sm text-slate-700 enabled:hover:bg-slate-100 disabled:cursor-default disabled:text-slate-300"
+          >
+            复制 Markdown 源码
+          </button>
+          <button
+            type="button"
+            onClick={() => void pasteFromMenu()}
+            onMouseDown={(e) => e.preventDefault()}
+            className="block w-full px-3 py-1.5 text-left text-sm text-slate-700 enabled:hover:bg-slate-100 disabled:cursor-default disabled:text-slate-300"
+          >
+            粘贴
+          </button>
+        </div>
+      ) : null}
+      {menuHint ? (
+        <div className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-md bg-slate-800/90 px-3 py-1.5 text-xs text-white shadow">
+          {menuHint}
+        </div>
       ) : null}
     </div>
   )
