@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "mdpad",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "identifier": "com.mdpad.local",
   "build": {
     "frontendDist": "../dist",
@@ -19,8 +19,7 @@
         "height": 700,
         "resizable": true,
         "fullscreen": false,
-        "devtools": false,
-        "browserAcceleratorKeys": false
+        "devtools": false
       }
     ],
     "security": {

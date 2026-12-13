@@ -21,3 +21,4 @@ docs
 # 开发日志与截图（本地产物）
 logs/
 .screenshots/
+.trae-html-share-packages/
