@@ -505,6 +505,98 @@ it('关闭确认期间暂停自动保存：>500ms 不落盘，取消后 dirty �
   expect(windowApi.destroy).not.toHaveBeenCalled()
 })
 
+// B1-7：用真实关闭事件 + fake timers 证明暂停生效区间覆盖整个确认框生命周期
+async function advanceFake(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+}
+
+function findButton(label: string) {
+  return [...host.querySelectorAll('button')].find((b) => b.textContent === label)
+}
+
+/** fake timers 下制造未保存修改：让 ProseMirror 的 DOMObserver 落地 */
+async function makeDirtyWithFakeTimers() {
+  const pm = query<HTMLElement>('.ProseMirror')!
+  await act(async () => {
+    pm.querySelector('p:last-child')!.appendChild(document.createTextNode('!'))
+    await vi.advanceTimersByTimeAsync(30)
+  })
+}
+
+it('真实关闭事件：确认框停留 >1000ms 零写盘；取消与不保存分支各自结算', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+    // 真实关闭事件（Tauri onCloseRequested 回调），不是直接调 requestClose
+    const handler = windowApi.closeHandlers.at(-1)!
+    const event = { preventDefault: vi.fn() }
+    await act(async () => {
+      handler(event)
+    })
+    await advanceFake(0)
+    expect(event.preventDefault).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toContain('退出前保存更改？')
+    // 确认框未结算：推进 1200ms 也不得产生任何写盘
+    await advanceFake(1200)
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    // 分支一：取消 → 零写盘、窗口保留、dirty 保持
+    await act(async () => {
+      findButton('取消')!.click()
+    })
+    await advanceFake(0)
+    expect(windowApi.destroy).not.toHaveBeenCalled()
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+    // 分支二：改由后端 app:exit-requested 入口触发，暂停逻辑同样生效
+    await act(async () => {
+      listeners['app:exit-requested']?.({ payload: null })
+    })
+    await advanceFake(0)
+    expect(host.textContent).toContain('退出前保存更改？')
+    await advanceFake(1200)
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    await act(async () => {
+      findButton('不保存并退出')!.click()
+    })
+    await advanceFake(0)
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    expect(windowApi.destroy).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('真实关闭事件：保存并退出分支在确认框停留后先落盘再销毁', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    const handler = windowApi.closeHandlers.at(-1)!
+    await act(async () => {
+      handler({ preventDefault: vi.fn() })
+    })
+    await advanceFake(0)
+    expect(host.textContent).toContain('退出前保存更改？')
+    await advanceFake(1200)
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    await act(async () => {
+      findButton('保存并退出')!.click()
+    })
+    await advanceFake(0)
+    expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+    expect(fsState.destroyCallsAtWrite).toBe(0)
+    expect(windowApi.destroy).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 // B1：确认「不保存并退出」不写盘，直接销毁窗口
 it('确认不保存并退出：不写盘直接销毁窗口', async () => {
   await mountApp()

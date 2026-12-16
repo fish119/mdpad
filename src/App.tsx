@@ -1151,29 +1151,40 @@ export default function App() {
     const unsaved = countUnsavedTabs(tabsRef.current)
     if (unsaved === 0) return true
     const hasDraft = tabsRef.current.some((tab) => tab.dirty && tab.path === null)
-    // 确认期间暂停自动保存：用户抉择必然超过 500ms 防抖，若继续自动落盘，
-    // 「不保存并退出」会变成空操作、确认框也会变成过期提示。
+    // 暂停自动保存的生效区间必须覆盖「确认框显示 → 用户结算」整段：
+    // 因此 suspend 在弹窗之前，resume 只放在三个分支真正结算的位置（异常时兜底恢复）。
+    // 绝不能把 resume 放在「弹窗展示函数返回」处，否则确认框刚出现就恢复自动保存，等于没暂停。
     suspendAutoSave()
+    const settle = (allowed: boolean): boolean => {
+      resumeAutoSave()
+      return allowed
+    }
     try {
       const choice = await openPrompt(
         '退出前保存更改？',
         `有 ${unsaved} 个标签包含未保存的修改。${hasDraft ? '未保存的草稿将逐个弹出「另存为」。' : ''}`,
         { confirmLabel: '保存并退出', extraLabel: '不保存并退出', danger: true },
       )
-      if (choice === 'cancel') return false
+      if (choice === 'cancel') {
+        // 取消：不写盘、窗口保留、dirty 保持
+        return settle(false)
+      }
+      if (choice === 'extra') {
+        // 不保存并退出：不写盘，直接丢弃内存修改
+        for (const tab of tabsRef.current.filter((t) => t.dirty)) {
+          if (getTab(tab.id)) discardTabChanges(tab.id)
+        }
+        return settle(true)
+      }
+      // 保存并退出：逐个落盘，任一保存失败 / 取消则留在应用
       for (const tab of tabsRef.current.filter((t) => t.dirty)) {
         if (!getTab(tab.id)) continue
-        if (choice === 'confirm') {
-          // 草稿逐个走另存为；任一保存失败或取消则留在应用
-          if (!(await saveTabOrDraft(tab.id))) return false
-        } else {
-          discardTabChanges(tab.id)
-        }
+        if (!(await saveTabOrDraft(tab.id))) return settle(false)
       }
-      return true
-    } finally {
-      // 取消 / 保存失败：恢复自动保存，内容保持 dirty；确认退出时进程随后销毁
-      resumeAutoSave()
+      return settle(true)
+    } catch {
+      // 裁决或落盘过程异常：按取消处理，恢复自动保存且不退出
+      return settle(false)
     }
   }
 

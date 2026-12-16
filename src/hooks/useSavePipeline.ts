@@ -91,6 +91,8 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
     }
     const timer = window.setTimeout(() => {
       saveTimerRef.current = null
+      // 双保险：即使计时器在暂停前已创建而未被清掉，暂停期间也绝不写盘
+      if (suspendedRef.current) return
       const pendingTab = depsRef.current.getTab(tabId)
       // 写盘保护中的标签不自动保存，保持未保存状态由用户裁决
       if (pendingTab?.dirty && pendingTab.unsupportedReason === null) void saveTab(tabId)
