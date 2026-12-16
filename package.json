@@ -16,6 +16,7 @@
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tiptap/extension-code": "^3.35.2",
     "@tiptap/extension-table": "^3.35.2",
     "@tiptap/markdown": "^3.35.2",
     "@tiptap/pm": "^3.35.2",
