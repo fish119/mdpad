@@ -28,6 +28,8 @@ const listeners: Record<string, (event: { payload: unknown }) => void> = {}
 /** 可变的另存为结果与「目标是否已存在」结果 */
 let saveTarget: string | null = null
 let targetExists = false
+/** 写盘失败开关 + 写盘发生时 destroy 已被调用的次数（用于断言「先落盘再销毁」） */
+const fsState = vi.hoisted(() => ({ failWrite: false, destroyCallsAtWrite: -1 }))
 
 vi.mock('./api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api')>()
@@ -41,6 +43,8 @@ vi.mock('./api', async (importOriginal) => {
       return FILES[p]
     },
     writeFile: async (p: string, content: string) => {
+      if (fsState.failWrite) throw new Error('disk full')
+      fsState.destroyCallsAtWrite = windowApi.destroy.mock.calls.length
       written[p] = content
     },
     takePendingOpenFile: async () => null,
@@ -55,8 +59,20 @@ vi.mock('./api', async (importOriginal) => {
     exitApp: async () => {},
   }
 })
+/** 窗口 API：捕获 onCloseRequested 回调，便于用例模拟用户点击关闭按钮 */
+const windowApi = vi.hoisted(() => ({
+  closeHandlers: [] as ((event: { preventDefault: () => void }) => void)[],
+  destroy: vi.fn(async () => {}),
+}))
 vi.mock('@tauri-apps/api/window', () => ({
-  getCurrentWindow: () => ({ show: () => Promise.resolve() }),
+  getCurrentWindow: () => ({
+    show: () => Promise.resolve(),
+    onCloseRequested: async (handler: (event: { preventDefault: () => void }) => void) => {
+      windowApi.closeHandlers.push(handler)
+      return () => {}
+    },
+    destroy: windowApi.destroy,
+  }),
 }))
 vi.mock('@tauri-apps/api/webview', () => ({
   getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }),
@@ -86,6 +102,13 @@ async function settle() {
     await act(async () => {
       await tick()
     })
+  }
+}
+
+/** 只冲刷微任务，不推进真实计时器（避免跨过 500ms 自动保存防抖） */
+async function flushMicrotasks() {
+  for (let i = 0; i < 3; i++) {
+    await act(async () => {})
   }
 }
 
@@ -124,6 +147,10 @@ beforeEach(() => {
   saveTarget = null
   targetExists = false
   for (const k of Object.keys(written)) delete written[k]
+  windowApi.closeHandlers.length = 0
+  windowApi.destroy.mockClear()
+  fsState.failWrite = false
+  fsState.destroyCallsAtWrite = -1
   document.body.innerHTML = ''
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -357,12 +384,84 @@ it('未保存确认弹窗打开时 Ctrl+N/O/S 均不执行', async () => {
     closeBtn.click()
   })
   await settle()
-  expect(host.textContent).toContain('保存未保存的更改？')
+  expect(host.textContent).toContain('关闭未保存的标签？')
   vi.mocked(open).mockClear()
   await pressGlobalShortcuts()
   expect(tabTitles()).toEqual(['a.md'])
   expect(vi.mocked(open)).not.toHaveBeenCalled()
-  expect(host.textContent).toContain('保存未保存的更改？')
+  expect(host.textContent).toContain('关闭未保存的标签？')
+})
+
+// B1-9：标签关闭确认期间暂停自动保存（与窗口关闭同一套语义）
+it('标签关闭确认期间暂停自动保存：>500ms 不落盘，取消后 dirty 保持且可再次确认', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  const closeTab = () =>
+    query<HTMLElement>('[role=tab] button[title="关闭标签"]')!
+  await act(async () => {
+    closeTab().click()
+  })
+  await settle()
+  expect(host.textContent).toContain('关闭未保存的标签？')
+  // 探针：确认暂停已生效（不是只写在参数里）
+  expect(host.textContent).toContain('确认期间已暂停自动保存')
+  // 用户停留在确认框上（超过 500ms 防抖）：期间不得产生任何写盘
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 700))
+  })
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
+  expect(host.textContent).toContain('关闭未保存的标签？')
+  const cancel = [...host.querySelectorAll('button')].find((b) => b.textContent === '取消')!
+  await act(async () => {
+    cancel.click()
+  })
+  await flushMicrotasks()
+  // 取消：标签保留、不写盘、dirty 保持
+  expect(tabTitles()).toEqual(['a.md'])
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
+  expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+  // 取消后再次关闭仍要重新弹确认
+  await act(async () => {
+    closeTab().click()
+  })
+  await settle()
+  expect(host.textContent).toContain('关闭未保存的标签？')
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
+})
+
+it('标签关闭确认选「不保存」：零写盘直接关闭标签', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  await act(async () => {
+    query<HTMLElement>('[role=tab] button[title="关闭标签"]')!.click()
+  })
+  await settle()
+  const discard = [...host.querySelectorAll('button')].find((b) => b.textContent === '不保存')!
+  await act(async () => {
+    discard.click()
+  })
+  await settle()
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
+  expect(tabTitles()).toEqual([])
+})
+
+it('标签关闭确认选「保存」：先落盘再关闭标签', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  await act(async () => {
+    query<HTMLElement>('[role=tab] button[title="关闭标签"]')!.click()
+  })
+  await settle()
+  const save = [...host.querySelectorAll('button')].find((b) => b.textContent === '保存')!
+  await act(async () => {
+    save.click()
+  })
+  await settle()
+  expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+  expect(tabTitles()).toEqual([])
 })
 
 // 回归：外部变更自动重载提示期间全局快捷键不产生副作用
@@ -409,4 +508,224 @@ it('工作区外文件外部变更自动重载并提示', async () => {
   } finally {
     delete FILES[outside]
   }
+})
+
+/** 触发一次窗口关闭请求（Tauri onCloseRequested 回调） */
+async function requestWindowClose() {
+  const event = { preventDefault: vi.fn() }
+  const handler = windowApi.closeHandlers.at(-1)
+  expect(handler).toBeDefined()
+  await act(async () => {
+    handler!(event)
+  })
+  await settle()
+  return event
+}
+
+// B1：无未保存内容时关闭窗口不弹确认，同步拦截后直接销毁窗口（交互 ≤ 1 次点击）
+it('无未保存内容时关闭窗口：同步拦截后直接退出，不弹确认', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  const event = await requestWindowClose()
+  expect(event.preventDefault).toHaveBeenCalledTimes(1)
+  expect(windowApi.destroy).toHaveBeenCalledTimes(1)
+  expect(host.textContent).not.toContain('退出前保存更改？')
+})
+
+// B1：有未保存内容时关闭窗口弹一次确认；取消后窗口仍在、内容不变
+it('有未保存内容时关闭窗口：弹一次确认，取消后内容不变', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  const event = await requestWindowClose()
+  expect(event.preventDefault).toHaveBeenCalledTimes(1)
+  expect(host.textContent).toContain('退出前保存更改？')
+  expect(windowApi.destroy).not.toHaveBeenCalled()
+  const cancel = [...host.querySelectorAll('button')].find((b) => b.textContent === '取消')
+  expect(cancel).toBeDefined()
+  await act(async () => {
+    cancel!.click()
+  })
+  await settle()
+  // 取消后不退出、正文与标签原样保留
+  expect(windowApi.destroy).not.toHaveBeenCalled()
+  expect(tabTitles()).toEqual(['a.md'])
+  expect(editorText()).toBe('AAAA!')
+})
+
+// B1-6：关闭确认 pending 期间必须暂停自动保存。
+// 用户抉择必然 >500ms 防抖，若不暂停，内容会先落盘，「不保存并退出」失效且确认框变成过期提示。
+it('关闭确认期间暂停自动保存：>500ms 不落盘，取消后 dirty 保持且可再次确认', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  await requestWindowClose()
+  expect(host.textContent).toContain('退出前保存更改？')
+  // 窗口关闭路径的探针同样可见（与标签关闭是两个独立入口）
+  expect(host.textContent).toContain('确认期间已暂停自动保存')
+  // 用户停留在确认框上（超过 500ms 防抖）：期间不得产生任何写盘
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 700))
+  })
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
+  expect(host.textContent).toContain('退出前保存更改？')
+  const cancel = [...host.querySelectorAll('button')].find((b) => b.textContent === '取消')
+  expect(cancel).toBeDefined()
+  await act(async () => {
+    cancel!.click()
+  })
+  // 取消会恢复自动保存并重新排队；只冲刷微任务，避免长 settle 跨过 500ms 防抖
+  await flushMicrotasks()
+  // 取消：不写盘、窗口保留、dirty 保持
+  expect(windowApi.destroy).not.toHaveBeenCalled()
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
+  expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+  expect(editorText()).toBe('AAAA!')
+  // 取消后再次关闭仍要重新弹确认（内容仍是未保存状态）
+  await requestWindowClose()
+  expect(host.textContent).toContain('退出前保存更改？')
+  expect(windowApi.destroy).not.toHaveBeenCalled()
+})
+
+// B1-7：用真实关闭事件 + fake timers 证明暂停生效区间覆盖整个确认框生命周期
+async function advanceFake(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+}
+
+function findButton(label: string) {
+  return [...host.querySelectorAll('button')].find((b) => b.textContent === label)
+}
+
+/** fake timers 下制造未保存修改：让 ProseMirror 的 DOMObserver 落地 */
+async function makeDirtyWithFakeTimers() {
+  const pm = query<HTMLElement>('.ProseMirror')!
+  await act(async () => {
+    pm.querySelector('p:last-child')!.appendChild(document.createTextNode('!'))
+    await vi.advanceTimersByTimeAsync(30)
+  })
+}
+
+it('真实关闭事件：确认框停留 >1000ms 零写盘；取消与不保存分支各自结算', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+    // 真实关闭事件（Tauri onCloseRequested 回调），不是直接调 requestClose
+    const handler = windowApi.closeHandlers.at(-1)!
+    const event = { preventDefault: vi.fn() }
+    await act(async () => {
+      handler(event)
+    })
+    await advanceFake(0)
+    expect(event.preventDefault).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toContain('退出前保存更改？')
+    // 确认框未结算：推进 1200ms 也不得产生任何写盘
+    await advanceFake(1200)
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    // 分支一：取消 → 零写盘、窗口保留、dirty 保持
+    await act(async () => {
+      findButton('取消')!.click()
+    })
+    await advanceFake(0)
+    expect(windowApi.destroy).not.toHaveBeenCalled()
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+    // 分支二：改由后端 app:exit-requested 入口触发，暂停逻辑同样生效
+    await act(async () => {
+      listeners['app:exit-requested']?.({ payload: null })
+    })
+    await advanceFake(0)
+    expect(host.textContent).toContain('退出前保存更改？')
+    await advanceFake(1200)
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    await act(async () => {
+      findButton('不保存并退出')!.click()
+    })
+    await advanceFake(0)
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    expect(windowApi.destroy).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('真实关闭事件：保存并退出分支在确认框停留后先落盘再销毁', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    const handler = windowApi.closeHandlers.at(-1)!
+    await act(async () => {
+      handler({ preventDefault: vi.fn() })
+    })
+    await advanceFake(0)
+    expect(host.textContent).toContain('退出前保存更改？')
+    await advanceFake(1200)
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    await act(async () => {
+      findButton('保存并退出')!.click()
+    })
+    await advanceFake(0)
+    expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+    expect(fsState.destroyCallsAtWrite).toBe(0)
+    expect(windowApi.destroy).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+// B1：确认「不保存并退出」不写盘，直接销毁窗口
+it('确认不保存并退出：不写盘直接销毁窗口', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  await requestWindowClose()
+  const discard = [...host.querySelectorAll('button')].find((b) => b.textContent === '不保存并退出')
+  expect(discard).toBeDefined()
+  await act(async () => {
+    discard!.click()
+  })
+  await settle()
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
+  expect(windowApi.destroy).toHaveBeenCalledTimes(1)
+})
+
+// B1：确认「保存并退出」先完成落盘，成功后才销毁窗口
+it('确认保存并退出：先落盘再销毁窗口', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  await requestWindowClose()
+  const saveExit = [...host.querySelectorAll('button')].find((b) => b.textContent === '保存并退出')
+  expect(saveExit).toBeDefined()
+  await act(async () => {
+    saveExit!.click()
+  })
+  await settle()
+  expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+  // 写盘发生时 destroy 还未被调用：顺序必须是先落盘后销毁
+  expect(fsState.destroyCallsAtWrite).toBe(0)
+  expect(windowApi.destroy).toHaveBeenCalledTimes(1)
+})
+
+// B1：保存失败不得关闭窗口，内容与 dirty 保留
+it('保存并退出失败：不销毁窗口', async () => {
+  fsState.failWrite = true
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  await requestWindowClose()
+  const saveExit = [...host.querySelectorAll('button')].find((b) => b.textContent === '保存并退出')
+  expect(saveExit).toBeDefined()
+  await act(async () => {
+    saveExit!.click()
+  })
+  await settle()
+  expect(windowApi.destroy).not.toHaveBeenCalled()
+  expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
 })

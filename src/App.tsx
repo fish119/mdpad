@@ -11,7 +11,6 @@ import {
   createFolder,
   deleteToTrash,
   errMsg,
-  exitApp,
   getEditorContentWidthPercent,
   getEditorFontFamily,
   getOpenTabs,
@@ -32,6 +31,7 @@ import { ContextMenu } from './components/ContextMenu'
 import { NameDialog } from './components/NameDialog'
 import { SettingsDialog } from './components/SettingsDialog'
 import { TabBar } from './components/TabBar'
+import { StrongExitBar } from './components/StrongExitBar'
 import type { TiptapEditorHandle } from './components/TiptapEditor'
 import { TocPanel, extractToc, type TocItem } from './components/TocPanel'
 import type { Editor } from '@tiptap/core'
@@ -52,6 +52,7 @@ import {
 import { detectSourceFormat, normalizeLineEndings, restoreSourceFormat } from './utils/markdownGuard'
 import { useTabs } from './hooks/useTabs'
 import { useSavePipeline } from './hooks/useSavePipeline'
+import { useCloseGuard, countUnsavedTabs } from './hooks/useCloseGuard'
 
 // 编辑器依赖最重，拆成独立 chunk；先显示三栏框架，再异步挂载编辑器。
 const TiptapEditor = lazy(() =>
@@ -145,10 +146,12 @@ function ResizeBar({
 type SaveGuardState = {
   /** 需要裁决的标签名 */
   name: string
+  /** 弹窗标题；关闭标签与切换标签的语义不同，按场景传入 */
+  title?: string
+  /** 补充说明（例如「确认期间已暂停自动保存。」） */
+  note?: string
   onResolve: (action: SaveGuardAction) => void
 } | null
-
-type ExitGuardAction = 'save' | 'discard' | 'cancel'
 
 /** 当前标签被外部修改、且与未保存内容冲突时的提示 */
 interface ExternalPromptState {
@@ -190,8 +193,6 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null)
   /** dirty 保护弹窗 */
   const [guard, setGuard] = useState<SaveGuardState>(null)
-  /** 退出时的未保存汇总弹窗：数值为待裁决的 dirty 标签数 */
-  const [exitGuardCount, setExitGuardCount] = useState<number | null>(null)
   const [externalPrompt, setExternalPrompt] = useState<ExternalPromptState | null>(null)
   /** 通用弹窗：写盘保护确认 / 另存为覆盖确认 / 文件解析失败提示 */
   const [prompt, setPrompt] = useState<PromptState | null>(null)
@@ -243,8 +244,6 @@ export default function App() {
   /** 编辑器当前已载入的标签 id：切标签 / 显式重载（needsReload 语义）时据此决定是否 loadContent */
   const loadedTabIdRef = useRef<string | null>(null)
   const guardResolveRef = useRef<((action: SaveGuardAction) => void) | null>(null)
-  const exitGuardResolveRef = useRef<((action: ExitGuardAction) => void) | null>(null)
-  const exitBusyRef = useRef(false)
   const noticeTimerRef = useRef<number | null>(null)
   const promptResolveRef = useRef<((choice: PromptChoice) => void) | null>(null)
 
@@ -256,7 +255,18 @@ export default function App() {
     editVersionRef,
     setError,
   })
-  const { scheduleSave, cancelPendingSave, flushPendingSave, saveTab, waitForPendingWritesFor } = savePipeline
+  const {
+    scheduleSave,
+    cancelPendingSave,
+    flushPendingSave,
+    saveTab,
+    waitForPendingWritesFor,
+    suspendAutoSave,
+    resumeAutoSave,
+  } = savePipeline
+
+  // ---------------- 关闭拦截 / 二次强退（窗口关闭事件收拢在 useCloseGuard） ----------------
+  const closeGuard = useCloseGuard({ resolveClose: handleCloseRequest })
 
   /** 弹出通用确认 / 提示弹窗；同一时刻只保留一个，后弹出的会取消先前的（按 cancel 结算） */
   function openPrompt(title: string, message: string, options: Partial<PromptState> = {}) {
@@ -540,12 +550,20 @@ export default function App() {
       if (dirtyMatched.length > 0) {
         const names = dirtyMatched.slice(0, 3).map((tab) => `「${tab.title}」`).join('、')
         const more = dirtyMatched.length > 3 ? ` 等 ${dirtyMatched.length} 个` : ''
-        const choice = await openPrompt(
-          '关闭未保存的标签？',
-          `${names}${more} 有未保存的修改，关闭后将丢失这些内容。`,
-          { confirmLabel: '关闭并放弃', danger: true },
-        )
-        if (choice !== 'confirm') return false
+        // 与标签 X / 窗口关闭同一套语义：确认框打开期间不得自动落盘
+        suspendAutoSave()
+        let choice: PromptChoice
+        try {
+          choice = await openPrompt(
+            '关闭未保存的标签？',
+            `${names}${more} 有未保存的修改，关闭后将丢失这些内容。确认期间已暂停自动保存。`,
+            { confirmLabel: '关闭并放弃', danger: true },
+          )
+        } catch (e) {
+          resumeAutoSave()
+          throw e
+        }
+        if (!settleAutoSave(choice === 'confirm')) return false
       }
     }
     // S2：只精确取消命中标签的待保存任务，绝不无条件取消全局保存
@@ -779,7 +797,24 @@ export default function App() {
   async function handleCloseTab(id: string) {
     const tab = getTab(id)
     if (!tab) return
-    if (!(await guardDirtyTab(id))) return
+    if (!tab.dirty) {
+      removeTab(id)
+      return
+    }
+    // 关闭标签的确认期间同样暂停自动保存：否则用户抉择（必然 >500ms）时内容先落盘，
+    // 「不保存」失效、确认框变成过期提示。与窗口关闭（B1-8）同一套语义。
+    suspendAutoSave()
+    let allowed: boolean
+    try {
+      allowed = await guardDirtyTab(id, {
+        title: '关闭未保存的标签？',
+        note: '确认期间已暂停自动保存。',
+      })
+    } catch (e) {
+      resumeAutoSave()
+      throw e
+    }
+    if (!settleAutoSave(allowed)) return
     if (!getTab(id)) return
     removeTab(id)
   }
@@ -844,7 +879,10 @@ export default function App() {
   // 未保存确认（切换 / 关闭 / 打开 / 新建共用）
   // ==========================================================================
   /** 返回 true 表示可以继续目标动作，false 表示用户取消 */
-  function guardDirtyTab(tabId: string | null): Promise<boolean> {
+  function guardDirtyTab(
+    tabId: string | null,
+    options?: { title?: string; note?: string },
+  ): Promise<boolean> {
     const tab = getTab(tabId)
     if (!tab || !tab.dirty) return Promise.resolve(true)
     return new Promise<boolean>((resolve) => {
@@ -862,7 +900,7 @@ export default function App() {
         }
       }
       guardResolveRef.current = resolveGuard
-      setGuard({ name: tab.title, onResolve: resolveGuard })
+      setGuard({ name: tab.title, title: options?.title, note: options?.note, onResolve: resolveGuard })
     })
   }
 
@@ -897,7 +935,7 @@ export default function App() {
       if (choice === 'cancel') return false
       if (choice === 'extra') return saveAsDraft(tabId)
     }
-    return saveTab(tabId)
+    return saveTab(tabId, { force: true })
   }
 
   /**
@@ -1135,47 +1173,68 @@ export default function App() {
   }
 
   // ==========================================================================
-  // 退出：汇总所有标签的未保存状态
+  // 关闭 / 退出：无未保存内容直接退出，有则弹一次保存确认
   // ==========================================================================
-  async function handleExitRequest() {
-    if (exitBusyRef.current) return
-    const dirtyTabs = tabsRef.current.filter((t) => t.dirty)
-    if (dirtyTabs.length === 0) {
-      await exitApp().catch((e) => setError(errMsg(e)))
-      return
-    }
-    exitBusyRef.current = true
-    const action = await new Promise<ExitGuardAction>((resolve) => {
-      exitGuardResolveRef.current = resolve
-      setExitGuardCount(dirtyTabs.length)
-    })
-    exitGuardResolveRef.current = null
-    setExitGuardCount(null)
-    if (action === 'cancel') {
-      exitBusyRef.current = false
-      return
-    }
-    let aborted = false
-    for (const tab of dirtyTabs) {
-      if (!getTab(tab.id)) continue
-      if (action === 'save') {
-        // 草稿逐个走另存为；任一保存失败或取消则留在应用
-        const ok = await saveTabOrDraft(tab.id)
-        if (!ok) {
-          aborted = true
-          break
-        }
-      } else {
-        discardTabChanges(tab.id)
+  /**
+   * 结算一次「关闭确认」的自动保存暂停：
+   * 恢复自动保存；未放行时给仍在编辑的 dirty 文件标签重新排队（取消后不丢自动保存）。
+   */
+  function settleAutoSave(allowed: boolean): boolean {
+    resumeAutoSave()
+    if (!allowed) {
+      const active = getTab(activeTabIdRef.current)
+      if (active && active.dirty && active.path !== null && active.unsupportedReason === null) {
+        scheduleSave(active.id)
       }
     }
-    if (!aborted) {
-      await exitApp().catch((e) => {
-        setError(errMsg(e))
-        aborted = true
-      })
+    return allowed
+  }
+
+  /**
+   * 关闭前的未保存汇总裁决（由 useCloseGuard 调用）：
+   * 返回 true 才继续销毁窗口；取消 / 保存被中止都返回 false，窗口与内容保持原样。
+   */
+  async function handleCloseRequest(): Promise<boolean> {
+    const unsaved = countUnsavedTabs(tabsRef.current)
+    if (unsaved === 0) return true
+    const hasDraft = tabsRef.current.some((tab) => tab.dirty && tab.path === null)
+    // 暂停自动保存的生效区间必须覆盖「确认框显示 → 用户结算」整段：
+    // 因此 suspend 在弹窗之前，resume 只放在三个分支真正结算的位置（异常时兜底恢复）。
+    // 绝不能把 resume 放在「弹窗展示函数返回」处，否则确认框刚出现就恢复自动保存，等于没暂停。
+    suspendAutoSave()
+    const settle = settleAutoSave
+    try {
+      const choice = await openPrompt(
+        '退出前保存更改？',
+        `有 ${unsaved} 个标签包含未保存的修改。${hasDraft ? '未保存的草稿将逐个弹出「另存为」。' : ''}确认期间已暂停自动保存。`,
+        { confirmLabel: '保存并退出', extraLabel: '不保存并退出', danger: true },
+      )
+      if (choice === 'cancel') {
+        // 取消：不写盘、窗口保留、dirty 保持
+        return settle(false)
+      }
+      if (choice === 'extra') {
+        // 不保存并退出：不写盘，直接丢弃内存修改
+        for (const tab of tabsRef.current.filter((t) => t.dirty)) {
+          if (getTab(tab.id)) discardTabChanges(tab.id)
+        }
+        return settle(true)
+      }
+      // 保存并退出：逐个落盘，任一保存失败 / 取消则留在应用
+      for (const tab of tabsRef.current.filter((t) => t.dirty)) {
+        if (!getTab(tab.id)) continue
+        if (!(await saveTabOrDraft(tab.id))) return settle(false)
+      }
+      return settle(true)
+    } catch {
+      // 裁决或落盘过程异常：按取消处理，恢复自动保存且不退出
+      return settle(false)
     }
-    exitBusyRef.current = false
+  }
+
+  /** 后端关闭拦截（app:exit-requested）与前端 onCloseRequested 共用同一入口，内部去重 */
+  function handleExitRequest() {
+    void closeGuard.requestClose()
   }
 
   // 挂载时订阅 Rust 端 emit 的事件（只订阅一次，经 actionsRef 调最新实现）
@@ -1267,7 +1326,7 @@ export default function App() {
       prompt !== null ||
       externalPrompt !== null ||
       settingsOpen ||
-      exitGuardCount !== null ||
+      closeGuard.closePending ||
       guard !== null ||
       notice !== null
   })
@@ -1586,9 +1645,11 @@ export default function App() {
       {guard ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="w-[360px] rounded-lg bg-white p-5 shadow-2xl">
-            <h3 className="mb-2 text-sm font-semibold text-slate-800">保存未保存的更改？</h3>
+            <h3 className="mb-2 text-sm font-semibold text-slate-800">
+              {guard.title ?? '保存未保存的更改？'}
+            </h3>
             <p className="mb-5 text-xs text-slate-500">
-              「{guard.name}」有尚未保存的修改。
+              「{guard.name}」有尚未保存的修改。{guard.note ?? ''}
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -1665,52 +1726,6 @@ export default function App() {
         </div>
       ) : null}
 
-      {/* ===================== 退出前的未保存汇总弹窗 ===================== */}
-      {exitGuardCount !== null ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="w-[380px] rounded-lg bg-white p-5 shadow-2xl">
-            <h3 className="mb-2 text-sm font-semibold text-slate-800">退出前保存更改？</h3>
-            <p className="mb-5 text-xs text-slate-500">
-              有 {exitGuardCount} 个标签包含未保存的修改。
-              {tabs.some((t) => t.dirty && t.path === null) ? '未保存的草稿将逐个弹出「另存为」。' : ''}
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                autoFocus
-                className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
-                onClick={() => {
-                  const cb = exitGuardResolveRef.current
-                  setExitGuardCount(null)
-                  cb?.('cancel')
-                }}
-              >
-                取消
-              </button>
-              <button
-                className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50"
-                onClick={() => {
-                  const cb = exitGuardResolveRef.current
-                  setExitGuardCount(null)
-                  cb?.('discard')
-                }}
-              >
-                全部不保存
-              </button>
-              <button
-                className="rounded bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-600"
-                onClick={() => {
-                  const cb = exitGuardResolveRef.current
-                  setExitGuardCount(null)
-                  cb?.('save')
-                }}
-              >
-                保存全部
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
       {/* ===================== 外部变更冲突提示 ===================== */}
       {externalPrompt ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
@@ -1749,6 +1764,11 @@ export default function App() {
         >
           {notice}
         </div>
+      ) : null}
+
+      {/* ===================== 二次强退逃生入口 ===================== */}
+      {closeGuard.forceExitVisible ? (
+        <StrongExitBar onForceExit={() => void closeGuard.forceExit()} />
       ) : null}
     </div>
   )

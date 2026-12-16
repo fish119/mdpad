@@ -13,15 +13,38 @@ interface SavePipelineDeps {
   setError: (msg: string) => void
 }
 
+export interface SaveTabOptions {
+  /**
+   * 用户显式保存（保存并退出 / 关闭确认选保存 / Ctrl+S）：
+   * 允许在自动保存暂停期间落盘。自动保存路径一律不带 force。
+   */
+  force?: boolean
+}
+
+/**
+ * 模块级暂停协调器：用模块级而不是实例 ref，
+ * 保证任何 useSavePipeline 实例（多实例 / 陈旧闭包）在暂停期间都不会自动写盘。
+ */
+let autoSaveSuspended = false
+
+/** 供诊断与单测读取：自动保存当前是否处于暂停状态 */
+export function isAutoSaveSuspended(): boolean {
+  return autoSaveSuspended
+}
+
 export interface SavePipelineApi {
   scheduleSave: (tabId: string) => void
   cancelPendingSave: (tabId?: string) => void
   flushPendingSave: (tabId?: string) => void
-  saveTab: (tabId: string) => Promise<boolean>
+  saveTab: (tabId: string, options?: SaveTabOptions) => Promise<boolean>
   /** 等待 rootPath（含子路径）下的在飞写盘全部结束（删除 / 重命名 / 移动前调用） */
   waitForPendingWritesFor: (rootPath: string) => Promise<void>
   /** 作废 rootPath（含子路径）下的在飞写盘记录（路径已不存在时的兜底） */
   invalidatePendingWritesFor: (rootPath: string) => void
+  /** 暂停自动保存：取消已排队的防抖任务，暂停期间任何实例都不再自动写盘 */
+  suspendAutoSave: () => void
+  /** 恢复自动保存：后续编辑重新排队；暂停期间被取消的待保存不会自动补写 */
+  resumeAutoSave: () => void
 }
 
 /**
@@ -41,6 +64,22 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
   const inFlightRef = useRef(new Map<string, { seq: number; path: string }>())
   const writeSeqRef = useRef(0)
 
+  function suspendAutoSave() {
+    autoSaveSuspended = true
+    cancelPendingSave()
+  }
+
+  function resumeAutoSave() {
+    autoSaveSuspended = false
+  }
+
+  // 卸载时兜底复位模块级开关，避免暂停状态泄漏到下一次挂载
+  useEffect(() => {
+    return () => {
+      autoSaveSuspended = false
+    }
+  }, [])
+
   function cancelPendingSave(tabId?: string) {
     const pending = saveTimerRef.current
     if (!pending) return
@@ -50,6 +89,11 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
   }
 
   function flushPendingSave(tabId?: string) {
+    // 暂停期间不得借「切换标签 / 刷新」等路径把内容补写出去
+    if (autoSaveSuspended) {
+      cancelPendingSave(tabId)
+      return
+    }
     const pending = saveTimerRef.current
     if (!pending) return
     if (tabId !== undefined && pending.tabId !== tabId) return
@@ -60,6 +104,9 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
 
   /** 自动保存防抖（500ms）。全局只保留一个待保存任务 */
   function scheduleSave(tabId: string) {
+    // 关闭确认期间暂停自动保存：否则用户抉择（必然 >500ms）时内容已落盘，
+    // 「不保存并退出」失效、确认框变成过期提示
+    if (autoSaveSuspended) return
     const pending = saveTimerRef.current
     if (pending) {
       window.clearTimeout(pending.timer)
@@ -68,6 +115,9 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
     }
     const timer = window.setTimeout(() => {
       saveTimerRef.current = null
+      // 双保险：即使计时器在暂停前已创建而未被清掉，暂停期间也绝不写盘
+      // （模块级开关：任何实例 / 陈旧闭包都能看到）
+      if (autoSaveSuspended) return
       const pendingTab = depsRef.current.getTab(tabId)
       // 写盘保护中的标签不自动保存，保持未保存状态由用户裁决
       if (pendingTab?.dirty && pendingTab.unsupportedReason === null) void saveTab(tabId)
@@ -94,8 +144,13 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
     }
   }
 
-  /** 写盘。失败时保留 dirty 并提示用户；写盘期间有新输入则继续保持未保存状态 */
-  async function saveTab(tabId: string): Promise<boolean> {
+  /**
+   * 写盘。失败时保留 dirty 并提示用户；写盘期间有新输入则继续保持未保存状态。
+   * 自动保存暂停期间（关闭确认框打开），只有带 force 的用户显式保存才允许落盘，
+   * 任何自动路径（防抖 / 补写 / 陈旧计时器）在这里被最后一道闸门拦住。
+   */
+  async function saveTab(tabId: string, options?: SaveTabOptions): Promise<boolean> {
+    if (autoSaveSuspended && options?.force !== true) return false
     const { getTab, updateTab, contentRef, editVersionRef, setError } = depsRef.current
     const tab = getTab(tabId)
     if (!tab || tab.path === null) return false
@@ -131,5 +186,7 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
     saveTab,
     waitForPendingWritesFor,
     invalidatePendingWritesFor,
+    suspendAutoSave,
+    resumeAutoSave,
   }
 }
