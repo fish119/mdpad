@@ -2,8 +2,7 @@
 
 > 版本：v1.0.3（由 `docs/checklists/pre-release.md` 模板复制并重置全部勾选与证据）
 > 用途：便携版 / 正式版发布前逐项勾选，每项必须留下「证据位置」。
-> 依据：`docs/archive/v1.0.0-v1.0.1-development-retrospective.md` §11 发布质量门禁（A–E 五组）；
-> 　　　`docs/archive/v1.0.2-development-retrospective.md` R3 / R6（门禁反向验证、交付项按代码核对）。
+> 依据：`docs/workflow.md` §7 发布纪律（R3 门禁反向验证、R6 按代码核对）；A–E 五组门禁沿用 v1.0.0–v1.0.2 复盘结论（复盘原文未入库，结论已并入本清单与 `docs/workflow.md` §7）。
 
 ## 0. 使用说明
 
@@ -12,6 +11,8 @@
 - F 组为 v1.0.2 复盘新增，用于防止「发布说明写了未交付内容」与「门禁空跑」；**自 v1.0.3 起强制执行**。
 
 ## A. 代码与静态检查
+
+> 本节与 B 组的结论级摘要已入库：`docs/evidence/v1.0.3-verification.md`（原始日志 `logs/` 为本地产物，未入库）。
 
 | 勾选 | 检查项 | 证据位置 |
 | :---: | --- | --- |
@@ -73,7 +74,7 @@
 
 | 勾选 | 检查项 | 证据位置 |
 | :---: | --- | --- |
-| ☑ | 发布说明每条「已交付」都能指到具体文件/函数/配置项/日志 | 版本卡 §8 逐条：B0 → `scripts/check.mjs` + `src-tauri/clippy.toml`；B1 → `TiptapEditor.tsx` `StarterKit.configure({ code: false })` + `Code.extend({ excludes: '' })`；B2 → `src/extensions/imagePlaceholder.ts` + `markdownGuard.ts`；B3 → `src/utils/markdownPaste.ts` + `TiptapEditor.tsx` `handlePaste`；B4 → `App.tsx` 捕获阶段 keydown / 右键菜单 / `tauri.conf.json` `devtools:false` + `browserAcceleratorKeys:false`；B4+ → `watcher.rs` `watched_files` + `set_watched_files` + `api.ts` |
+| ☑ | 发布说明每条「已交付」都能指到具体文件/函数/配置项/日志 | 版本卡 §8 逐条 + 结论级摘要 `docs/evidence/v1.0.3-verification.md`：B0 → `scripts/check.mjs` + `src-tauri/clippy.toml`；B1 → `TiptapEditor.tsx` `StarterKit.configure({ code: false })` + `Code.extend({ excludes: '' })`；B2 → `src/extensions/imagePlaceholder.ts` + `markdownGuard.ts`；B3 → `src/utils/markdownPaste.ts` + `TiptapEditor.tsx` `handlePaste`；B4 → `App.tsx` 捕获阶段 keydown / 右键菜单 / `tauri.conf.json` `devtools:false`（`browserAcceleratorKeys:false` 已由 B5 用户裁决移除，不计入交付）；B4+ → `watcher.rs` `watched_files` + `set_watched_files` + `api.ts` |
 | ☑ | 按代码核对而非按计划核对（对照任务卡逐条确认是否真的落地） | 逐条核对记录见版本卡 §8「代码证据」列；B5 交付项（exe/zip/SHA256）在本卡 §E 回填 |
 | ☑ | 未执行的任务卡已移入「已知问题 / 顺延」并在变更记录说明 | 版本卡 §3.2 非目标池 + §9（发布定稿时回填 B3 已豁免低危边界等） |
 | ☑ | 新增或修改的门禁步骤已做反向验证（故意违规 → 确认失败） | `logs/reverse-verify-20261213-113955.log`：注入 `const x: number = 'a'` → TS2322 FAIL；注入 `%APPDATA%` → 红线扫描 FAIL；注入 `std::fs::remove_file` → clippy FAIL；还原后 7/7 PASS |
@@ -86,4 +87,4 @@
 - 验收人：用户（真机隔离冒烟）
 - 验收日期：2026-12-13
 - 验收产物：`mdpad.exe` v1.0.3，10,404,864 字节（SHA256 `1DC1E2BCE2F662B4004FDF334D745CC2441274D3DEBCCC3A31B2DAFD1A5D4861`）；交付包 `.dev-data/MDPad-v1.0.3-win64-portable.zip` 3,392,618 字节（SHA256 `A0A378CAEB9046D2BF0DA5268349E402B2699C3E778FFF1E92BE4FD6D1063CA5`）
-- 检查证据：`logs/check-20261213-121150.log`（7/7）、`logs/cargo-test-20261213-113903.log`（3 passed）、`logs/reverse-verify-20261213-113955.log`（4/7 反向验证）
+- 检查证据：`logs/check-20261213-121150.log`（7/7）、`logs/cargo-test-20261213-113903.log`（3 passed）、`logs/reverse-verify-20261213-113955.log`（4/7 反向验证）；结论级摘要（已入库）`docs/evidence/v1.0.3-verification.md`

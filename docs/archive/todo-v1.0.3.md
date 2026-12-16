@@ -33,5 +33,5 @@
 
 ## 更早版本（v1.0.2 及以前）
 
-- **v1.0.2**（`7ee7abc`）：#1 多标签页 M1、E1–E9 工程基建、Phase 1 Part A/B 数据安全与竞态修复（见 `docs/releases/v1.0.2.md` 与 `docs/archive/v1.0.2-development-retrospective.md`）。
-- **v1.0.0 / v1.0.1**：本地字体选择、三栏拖拽、正文宽度百分比、独立文件直开与启动秒开优化（见 Git 标签与 `docs/archive/v1.0.0-v1.0.1-development-retrospective.md`）。
+- **v1.0.2**（`7ee7abc`）：#1 多标签页 M1、E1–E9 工程基建、Phase 1 Part A/B 数据安全与竞态修复（见 `docs/releases/v1.0.2.md` 与 `docs/checklists/pre-release-v1.0.2.md`）。
+- **v1.0.0 / v1.0.1**：本地字体选择、三栏拖拽、正文宽度百分比、独立文件直开与启动秒开优化（见 Git 标签 `v1.0.0` / `v1.0.1` 与 `docs/PRD.md` §2）。
