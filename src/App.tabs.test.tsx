@@ -384,12 +384,84 @@ it('未保存确认弹窗打开时 Ctrl+N/O/S 均不执行', async () => {
     closeBtn.click()
   })
   await settle()
-  expect(host.textContent).toContain('保存未保存的更改？')
+  expect(host.textContent).toContain('关闭未保存的标签？')
   vi.mocked(open).mockClear()
   await pressGlobalShortcuts()
   expect(tabTitles()).toEqual(['a.md'])
   expect(vi.mocked(open)).not.toHaveBeenCalled()
-  expect(host.textContent).toContain('保存未保存的更改？')
+  expect(host.textContent).toContain('关闭未保存的标签？')
+})
+
+// B1-9：标签关闭确认期间暂停自动保存（与窗口关闭同一套语义）
+it('标签关闭确认期间暂停自动保存：>500ms 不落盘，取消后 dirty 保持且可再次确认', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  const closeTab = () =>
+    query<HTMLElement>('[role=tab] button[title="关闭标签"]')!
+  await act(async () => {
+    closeTab().click()
+  })
+  await settle()
+  expect(host.textContent).toContain('关闭未保存的标签？')
+  // 探针：确认暂停已生效（不是只写在参数里）
+  expect(host.textContent).toContain('确认期间已暂停自动保存')
+  // 用户停留在确认框上（超过 500ms 防抖）：期间不得产生任何写盘
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 700))
+  })
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
+  expect(host.textContent).toContain('关闭未保存的标签？')
+  const cancel = [...host.querySelectorAll('button')].find((b) => b.textContent === '取消')!
+  await act(async () => {
+    cancel.click()
+  })
+  await flushMicrotasks()
+  // 取消：标签保留、不写盘、dirty 保持
+  expect(tabTitles()).toEqual(['a.md'])
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
+  expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+  // 取消后再次关闭仍要重新弹确认
+  await act(async () => {
+    closeTab().click()
+  })
+  await settle()
+  expect(host.textContent).toContain('关闭未保存的标签？')
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
+})
+
+it('标签关闭确认选「不保存」：零写盘直接关闭标签', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  await act(async () => {
+    query<HTMLElement>('[role=tab] button[title="关闭标签"]')!.click()
+  })
+  await settle()
+  const discard = [...host.querySelectorAll('button')].find((b) => b.textContent === '不保存')!
+  await act(async () => {
+    discard.click()
+  })
+  await settle()
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
+  expect(tabTitles()).toEqual([])
+})
+
+it('标签关闭确认选「保存」：先落盘再关闭标签', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  await act(async () => {
+    query<HTMLElement>('[role=tab] button[title="关闭标签"]')!.click()
+  })
+  await settle()
+  const save = [...host.querySelectorAll('button')].find((b) => b.textContent === '保存')!
+  await act(async () => {
+    save.click()
+  })
+  await settle()
+  expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+  expect(tabTitles()).toEqual([])
 })
 
 // 回归：外部变更自动重载提示期间全局快捷键不产生副作用
@@ -489,6 +561,8 @@ it('关闭确认期间暂停自动保存：>500ms 不落盘，取消后 dirty �
   await makeDirty()
   await requestWindowClose()
   expect(host.textContent).toContain('退出前保存更改？')
+  // 窗口关闭路径的探针同样可见（与标签关闭是两个独立入口）
+  expect(host.textContent).toContain('确认期间已暂停自动保存')
   // 用户停留在确认框上（超过 500ms 防抖）：期间不得产生任何写盘
   await act(async () => {
     await new Promise((r) => setTimeout(r, 700))

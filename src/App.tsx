@@ -146,6 +146,10 @@ function ResizeBar({
 type SaveGuardState = {
   /** 需要裁决的标签名 */
   name: string
+  /** 弹窗标题；关闭标签与切换标签的语义不同，按场景传入 */
+  title?: string
+  /** 补充说明（例如「确认期间已暂停自动保存。」） */
+  note?: string
   onResolve: (action: SaveGuardAction) => void
 } | null
 
@@ -546,12 +550,20 @@ export default function App() {
       if (dirtyMatched.length > 0) {
         const names = dirtyMatched.slice(0, 3).map((tab) => `「${tab.title}」`).join('、')
         const more = dirtyMatched.length > 3 ? ` 等 ${dirtyMatched.length} 个` : ''
-        const choice = await openPrompt(
-          '关闭未保存的标签？',
-          `${names}${more} 有未保存的修改，关闭后将丢失这些内容。`,
-          { confirmLabel: '关闭并放弃', danger: true },
-        )
-        if (choice !== 'confirm') return false
+        // 与标签 X / 窗口关闭同一套语义：确认框打开期间不得自动落盘
+        suspendAutoSave()
+        let choice: PromptChoice
+        try {
+          choice = await openPrompt(
+            '关闭未保存的标签？',
+            `${names}${more} 有未保存的修改，关闭后将丢失这些内容。确认期间已暂停自动保存。`,
+            { confirmLabel: '关闭并放弃', danger: true },
+          )
+        } catch (e) {
+          resumeAutoSave()
+          throw e
+        }
+        if (!settleAutoSave(choice === 'confirm')) return false
       }
     }
     // S2：只精确取消命中标签的待保存任务，绝不无条件取消全局保存
@@ -785,7 +797,24 @@ export default function App() {
   async function handleCloseTab(id: string) {
     const tab = getTab(id)
     if (!tab) return
-    if (!(await guardDirtyTab(id))) return
+    if (!tab.dirty) {
+      removeTab(id)
+      return
+    }
+    // 关闭标签的确认期间同样暂停自动保存：否则用户抉择（必然 >500ms）时内容先落盘，
+    // 「不保存」失效、确认框变成过期提示。与窗口关闭（B1-8）同一套语义。
+    suspendAutoSave()
+    let allowed: boolean
+    try {
+      allowed = await guardDirtyTab(id, {
+        title: '关闭未保存的标签？',
+        note: '确认期间已暂停自动保存。',
+      })
+    } catch (e) {
+      resumeAutoSave()
+      throw e
+    }
+    if (!settleAutoSave(allowed)) return
     if (!getTab(id)) return
     removeTab(id)
   }
@@ -850,7 +879,10 @@ export default function App() {
   // 未保存确认（切换 / 关闭 / 打开 / 新建共用）
   // ==========================================================================
   /** 返回 true 表示可以继续目标动作，false 表示用户取消 */
-  function guardDirtyTab(tabId: string | null): Promise<boolean> {
+  function guardDirtyTab(
+    tabId: string | null,
+    options?: { title?: string; note?: string },
+  ): Promise<boolean> {
     const tab = getTab(tabId)
     if (!tab || !tab.dirty) return Promise.resolve(true)
     return new Promise<boolean>((resolve) => {
@@ -868,7 +900,7 @@ export default function App() {
         }
       }
       guardResolveRef.current = resolveGuard
-      setGuard({ name: tab.title, onResolve: resolveGuard })
+      setGuard({ name: tab.title, title: options?.title, note: options?.note, onResolve: resolveGuard })
     })
   }
 
@@ -1144,6 +1176,21 @@ export default function App() {
   // 关闭 / 退出：无未保存内容直接退出，有则弹一次保存确认
   // ==========================================================================
   /**
+   * 结算一次「关闭确认」的自动保存暂停：
+   * 恢复自动保存；未放行时给仍在编辑的 dirty 文件标签重新排队（取消后不丢自动保存）。
+   */
+  function settleAutoSave(allowed: boolean): boolean {
+    resumeAutoSave()
+    if (!allowed) {
+      const active = getTab(activeTabIdRef.current)
+      if (active && active.dirty && active.path !== null && active.unsupportedReason === null) {
+        scheduleSave(active.id)
+      }
+    }
+    return allowed
+  }
+
+  /**
    * 关闭前的未保存汇总裁决（由 useCloseGuard 调用）：
    * 返回 true 才继续销毁窗口；取消 / 保存被中止都返回 false，窗口与内容保持原样。
    */
@@ -1155,17 +1202,7 @@ export default function App() {
     // 因此 suspend 在弹窗之前，resume 只放在三个分支真正结算的位置（异常时兜底恢复）。
     // 绝不能把 resume 放在「弹窗展示函数返回」处，否则确认框刚出现就恢复自动保存，等于没暂停。
     suspendAutoSave()
-    const settle = (allowed: boolean): boolean => {
-      resumeAutoSave()
-      if (!allowed) {
-        // 取消 / 保存失败：恢复自动保存，并对仍在编辑的 dirty 文件标签重新排队
-        const active = getTab(activeTabIdRef.current)
-        if (active && active.dirty && active.path !== null && active.unsupportedReason === null) {
-          scheduleSave(active.id)
-        }
-      }
-      return allowed
-    }
+    const settle = settleAutoSave
     try {
       const choice = await openPrompt(
         '退出前保存更改？',
@@ -1608,9 +1645,11 @@ export default function App() {
       {guard ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="w-[360px] rounded-lg bg-white p-5 shadow-2xl">
-            <h3 className="mb-2 text-sm font-semibold text-slate-800">保存未保存的更改？</h3>
+            <h3 className="mb-2 text-sm font-semibold text-slate-800">
+              {guard.title ?? '保存未保存的更改？'}
+            </h3>
             <p className="mb-5 text-xs text-slate-500">
-              「{guard.name}」有尚未保存的修改。
+              「{guard.name}」有尚未保存的修改。{guard.note ?? ''}
             </p>
             <div className="flex justify-end gap-2">
               <button
