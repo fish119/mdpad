@@ -50,6 +50,7 @@ import {
   toOpenTabRecords,
 } from './utils/tabs'
 import { detectSourceFormat, normalizeLineEndings, restoreSourceFormat } from './utils/markdownGuard'
+import { readStoredInt, writeStoredValue } from './utils/safeStorage'
 import { useTabs } from './hooks/useTabs'
 import { useSavePipeline } from './hooks/useSavePipeline'
 import { useCloseGuard, countUnsavedTabs } from './hooks/useCloseGuard'
@@ -83,31 +84,24 @@ const MIN_LEFT = 256
 const MIN_RIGHT = 208
 const MIN_MIDDLE = 240
 
-function readLS(key: string, fallback: number): number {
-  try {
-    const raw = localStorage.getItem(key)
-    if (raw) {
-      const n = parseInt(raw, 10)
-      if (!Number.isNaN(n) && n > 0) return n
-    }
-  } catch {}
-  return fallback
-}
-
 /** 可拖拽的竖向分割条：mousedown → document mousemove/mouseup，清理彻底，支持夹逼最小值。 */
 function ResizeBar({
   side,
   width,
   onChange,
+  onCommit,
 }: {
   side: 'left' | 'right'
   width: number
   onChange: (next: number) => void
+  /** 拖拽结束（mouseup）时回调最终宽度，用于单次持久化；拖拽过程中不触发 */
+  onCommit: (next: number) => void
 }) {
   function onMouseDown(e: React.MouseEvent) {
     e.preventDefault()
     const startX = e.clientX
     const startWidth = width
+    let latest = startWidth
 
     function onMove(ev: globalThis.MouseEvent) {
       const total = window.innerWidth
@@ -118,6 +112,7 @@ function ResizeBar({
       } else {
         next = Math.max(MIN_RIGHT, Math.min(total - MIN_LEFT - MIN_MIDDLE, next))
       }
+      latest = next
       onChange(next)
     }
     function onUp() {
@@ -125,6 +120,7 @@ function ResizeBar({
       window.removeEventListener('mouseup', onUp)
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
+      if (latest !== startWidth) onCommit(latest)
     }
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
@@ -200,9 +196,9 @@ export default function App() {
   const [editorFontFamily, setEditorFontFamily] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   /** 左栏宽度（px），localStorage 持久化 */
-  const [leftWidth, setLeftWidth] = useState(() => readLS(LS_LEFT, DEFAULT_LEFT))
+  const [leftWidth, setLeftWidth] = useState(() => readStoredInt(LS_LEFT, DEFAULT_LEFT))
   /** 右栏宽度（px），localStorage 持久化 */
-  const [rightWidth, setRightWidth] = useState(() => readLS(LS_RIGHT, DEFAULT_RIGHT))
+  const [rightWidth, setRightWidth] = useState(() => readStoredInt(LS_RIGHT, DEFAULT_RIGHT))
   /** 正文区域占中间栏的百分比，默认 70 */
   const [contentWidthPercent, setContentWidthPercent] = useState<number>(70)
   /** 最近选中的工作区目录（另存为时默认定位） */
@@ -229,14 +225,6 @@ export default function App() {
     }
   }
 
-  // 持久化栏宽到 localStorage（仅在用户改动时触发）
-  useEffect(() => {
-    localStorage.setItem(LS_LEFT, String(leftWidth))
-  }, [leftWidth])
-  useEffect(() => {
-    localStorage.setItem(LS_RIGHT, String(rightWidth))
-  }, [rightWidth])
-
   // ---------------- 编辑器 / 保存相关 ref ----------------
   const editorRef = useRef<TiptapEditorHandle | null>(null)
   /** 编辑画布的滚动容器：切标签时记忆 / 恢复每个标签的滚动位置 */
@@ -245,6 +233,8 @@ export default function App() {
   const loadedTabIdRef = useRef<string | null>(null)
   const guardResolveRef = useRef<((action: SaveGuardAction) => void) | null>(null)
   const noticeTimerRef = useRef<number | null>(null)
+  /** 存储写入失败提示只弹一次，避免拖拽 / 多次操作反复打扰 */
+  const storageAlertedRef = useRef(false)
   const promptResolveRef = useRef<((choice: PromptChoice) => void) | null>(null)
 
   // ---------------- 保存管线（防抖 / 在飞写盘 / 写入版本号收拢在 useSavePipeline） ----------------
@@ -306,6 +296,14 @@ export default function App() {
     setNotice(text)
     if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
     noticeTimerRef.current = window.setTimeout(() => setNotice(null), 4000)
+  }
+
+  /** 栏宽拖拽结束后持久化一次；写入失败（配额满 / 存储被禁用）只提示，不影响继续使用 */
+  function persistWidth(key: string, value: number) {
+    if (writeStoredValue(key, String(value))) return
+    if (storageAlertedRef.current) return
+    storageAlertedRef.current = true
+    showNotice('本地设置无法保存（存储不可用或空间已满），本次调整仅在当前会话生效')
   }
 
   // ---------------- TOC ----------------
@@ -1462,7 +1460,12 @@ export default function App() {
         ) : null}
       </aside>
 
-      <ResizeBar side="left" width={leftWidth} onChange={setLeftWidth} />
+      <ResizeBar
+        side="left"
+        width={leftWidth}
+        onChange={setLeftWidth}
+        onCommit={(next) => persistWidth(LS_LEFT, next)}
+      />
 
       {/* ===================== 中间：编辑画布 ===================== */}
       <main className="flex min-w-0 flex-1 flex-col bg-stone-50">
@@ -1611,7 +1614,12 @@ export default function App() {
         </div>
       </main>
 
-      <ResizeBar side="right" width={rightWidth} onChange={setRightWidth} />
+      <ResizeBar
+        side="right"
+        width={rightWidth}
+        onChange={setRightWidth}
+        onCommit={(next) => persistWidth(LS_RIGHT, next)}
+      />
 
       {/* ===================== 右侧：TOC ===================== */}
       <aside className="flex shrink-0 flex-col bg-white" style={{ width: rightWidth }}>

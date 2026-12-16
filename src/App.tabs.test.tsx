@@ -151,6 +151,7 @@ beforeEach(() => {
   windowApi.destroy.mockClear()
   fsState.failWrite = false
   fsState.destroyCallsAtWrite = -1
+  localStorage.clear()
   document.body.innerHTML = ''
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -728,4 +729,76 @@ it('保存并退出失败：不销毁窗口', async () => {
   await settle()
   expect(windowApi.destroy).not.toHaveBeenCalled()
   expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+})
+
+/** 左侧栏分割条（第一个「拖动调整宽度」） */
+function leftResizeBar() {
+  return host.querySelector<HTMLElement>('[title="拖动调整宽度"]')!
+}
+
+// B4：栏宽拖拽过程中零写入，mouseup 后恰好写一次
+it('拖拽侧边栏宽度：拖拽期间 localStorage 写入 0 次，mouseup 后 1 次', async () => {
+  const setItem = vi.spyOn(localStorage, 'setItem')
+  try {
+    await mountApp()
+    setItem.mockClear()
+    const bar = leftResizeBar()
+    await act(async () => {
+      bar.dispatchEvent(new MouseEvent('mousedown', { clientX: 500, bubbles: true }))
+      for (const clientX of [520, 540, 560]) {
+        window.dispatchEvent(new MouseEvent('mousemove', { clientX }))
+      }
+    })
+    expect(setItem).not.toHaveBeenCalled()
+    await act(async () => {
+      window.dispatchEvent(new MouseEvent('mouseup', { clientX: 560 }))
+    })
+    expect(setItem).toHaveBeenCalledTimes(1)
+    const expected = Math.max(256, Math.min(window.innerWidth - 208 - 240, 256 + 60))
+    expect(localStorage.getItem('mdpad.leftWidth')).toBe(String(expected))
+  } finally {
+    setItem.mockRestore()
+  }
+})
+
+// B4：写入抛配额错误时应用照常运行，只提示一次且不中断拖拽
+it('localStorage 写入抛配额错误：应用照常运行并给出一次提示', async () => {
+  const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+    throw new DOMException('QuotaExceededError')
+  })
+  try {
+    await mountApp()
+    const bar = leftResizeBar()
+    await act(async () => {
+      bar.dispatchEvent(new MouseEvent('mousedown', { clientX: 500, bubbles: true }))
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 540 }))
+      window.dispatchEvent(new MouseEvent('mouseup', { clientX: 540 }))
+    })
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('[role=status]')?.textContent).toContain('本地设置无法保存')
+    // 界面仍可用：再次拖拽不崩溃、不重复提示
+    await act(async () => {
+      bar.dispatchEvent(new MouseEvent('mousedown', { clientX: 500, bubbles: true }))
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 560 }))
+      window.dispatchEvent(new MouseEvent('mouseup', { clientX: 560 }))
+    })
+    expect(setItem).toHaveBeenCalledTimes(2)
+    expect(host.querySelectorAll('[role=status]')).toHaveLength(1)
+    // 界面仍可用：拖拽失败后仍能正常打开文件并显示正文
+    await openFile(`${DIR}\\a.md`)
+    expect(editorText()).toBe('AAAA')
+  } finally {
+    setItem.mockRestore()
+  }
+})
+
+// B4：损坏的存储数据不阻塞启动，栏宽回落默认值
+it('localStorage 数据损坏：启动不受影响并回落默认栏宽', async () => {
+  localStorage.setItem('mdpad.leftWidth', '{"left":')
+  localStorage.setItem('mdpad.rightWidth', 'NaN')
+  await mountApp()
+  const asides = host.querySelectorAll<HTMLElement>('aside')
+  expect(asides[0]!.style.width).toBe('256px')
+  expect(asides[1]!.style.width).toBe('208px')
+  expect(host.textContent).toContain('尚未打开任何文件')
 })
