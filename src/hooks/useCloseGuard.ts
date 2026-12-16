@@ -79,30 +79,30 @@ export function useCloseGuard(options: CloseGuardOptions): CloseGuardApi {
   }
 
   async function requestClose() {
-    // 同一时刻只处理一次关闭请求：关闭事件与后端退出事件可能同时到达
+    // 同一时刻只处理一次关闭请求：关闭事件与后端退出事件可能同时到达。
+    // busy 必须在本轮裁决结束（含取消 / 异常）后立即复位，否则下一次关闭会被静默吞掉。
     if (busyRef.current) return
     busyRef.current = true
     setClosePending(true)
-    let allowed = false
     try {
-      allowed = await optionsRef.current.resolveClose()
-    } catch {
-      // 裁决过程异常按「取消关闭」处理，绝不在未确认时退出
-      allowed = false
-    }
-    if (!allowed) {
-      busyRef.current = false
-      setClosePending(false)
-      return
-    }
-    // 已确认退出：先起 3 秒宽限计时，再销毁窗口；若进程卡住则露出强退入口
-    startForceTimer()
-    stopListening()
-    try {
-      await destroyWindow()
-    } catch {
-      // 销毁失败（进程假死等）：保留「强制退出」入口，由用户二次逃生
+      let allowed = false
+      try {
+        allowed = await optionsRef.current.resolveClose()
+      } catch {
+        // 裁决过程异常按「取消关闭」处理，绝不在未确认时退出
+        allowed = false
+      }
+      if (!allowed) return
+      // 已确认退出：先起 3 秒宽限计时，再销毁窗口；若进程卡住则露出强退入口
+      startForceTimer()
+      stopListening()
+      try {
+        await destroyWindow()
+      } catch {
+        // 销毁失败（进程假死等）：保留「强制退出」入口，由用户二次逃生
+      }
     } finally {
+      // 取消 / 裁决异常 / 销毁失败都同步复位，保证「取消后再次关闭」仍能重新弹确认
       busyRef.current = false
       setClosePending(false)
     }

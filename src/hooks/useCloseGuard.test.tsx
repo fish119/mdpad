@@ -37,7 +37,12 @@ function Harness({
   useEffect(() => {
     apiRef.current = api
   })
-  return <div>{api.forceExitVisible ? '强制退出可见' : '无强退入口'}</div>
+  return (
+    <div>
+      {api.forceExitVisible ? '强制退出可见' : '无强退入口'}
+      {api.closePending ? '·处理中' : ''}
+    </div>
+  )
 }
 
 let host: HTMLElement
@@ -186,5 +191,21 @@ describe('useCloseGuard', () => {
     })
     await settle()
     expect(tauri.destroy).toHaveBeenCalledTimes(1)
+  })
+
+  // B1-5 回归：取消关闭后 busy 必须立即复位，紧接着的下一次关闭不能被吞掉
+  it('取消后 busy 立即复位：紧接着再关闭仍会重新裁决', async () => {
+    const resolveClose = vi.fn(async () => false)
+    await mount({ resolveClose })
+    await act(async () => {
+      await apiRef.current!.requestClose()
+    })
+    expect(resolveClose).toHaveBeenCalledTimes(1)
+    // 返回时已退出 busy 态，快捷键等不应继续被短路
+    expect(host.textContent).not.toContain('处理中')
+    fireClose()
+    await settle()
+    expect(resolveClose).toHaveBeenCalledTimes(2)
+    expect(tauri.destroy).not.toHaveBeenCalled()
   })
 })

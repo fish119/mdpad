@@ -447,8 +447,8 @@ it('无未保存内容时关闭窗口：同步拦截后直接退出，不弹确�
   expect(host.textContent).not.toContain('退出前保存更改？')
 })
 
-// B1：有未保存内容时关闭窗口弹一次确认；取消后窗口仍在、内容不变，再次关闭仍能弹
-it('有未保存内容时关闭窗口：弹一次确认，取消后内容不变且可再次关闭', async () => {
+// B1：有未保存内容时关闭窗口弹一次确认；取消后窗口仍在、内容不变
+it('有未保存内容时关闭窗口：弹一次确认，取消后内容不变', async () => {
   await mountApp()
   await openFile(`${DIR}\\a.md`)
   await makeDirty()
@@ -466,9 +466,37 @@ it('有未保存内容时关闭窗口：弹一次确认，取消后内容不变�
   expect(windowApi.destroy).not.toHaveBeenCalled()
   expect(tabTitles()).toEqual(['a.md'])
   expect(editorText()).toBe('AAAA!')
-  // 再次关闭仍能弹出确认
+})
+
+// B1（B1-5 回归）：取消后立即再次关闭仍要重新弹确认。
+// 必须用草稿标签：文件标签的 500ms 防抖自动保存会把 dirty 清掉，
+// 第二次关闭「无未保存内容」不弹确认是正确行为，不能拿它当重入用例。
+it('取消后立即再次关闭：草稿标签仍会重新弹确认', async () => {
+  await mountApp()
+  const newDraft = [...host.querySelectorAll('button')].find((b) =>
+    b.textContent?.startsWith('新建草稿'),
+  )
+  expect(newDraft).toBeDefined()
+  await act(async () => {
+    newDraft!.click()
+  })
+  await settle()
+  await makeDirty()
+  // 草稿永不自动保存，dirty 稳定存在
   await requestWindowClose()
   expect(host.textContent).toContain('退出前保存更改？')
+  const cancel = [...host.querySelectorAll('button')].find((b) => b.textContent === '取消')
+  expect(cancel).toBeDefined()
+  await act(async () => {
+    cancel!.click()
+  })
+  await settle()
+  expect(windowApi.destroy).not.toHaveBeenCalled()
+  expect(host.textContent).not.toContain('退出前保存更改？')
+  // 取消后立刻再触发一次关闭：不能被上一次的 busy 状态吞掉
+  await requestWindowClose()
+  expect(host.textContent).toContain('退出前保存更改？')
+  expect(windowApi.destroy).not.toHaveBeenCalled()
 })
 
 // B1：确认「不保存并退出」后销毁窗口，并启动强退计时
