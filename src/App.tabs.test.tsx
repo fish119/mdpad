@@ -105,6 +105,13 @@ async function settle() {
   }
 }
 
+/** 只冲刷微任务，不推进真实计时器（避免跨过 500ms 自动保存防抖） */
+async function flushMicrotasks() {
+  for (let i = 0; i < 3; i++) {
+    await act(async () => {})
+  }
+}
+
 let host: HTMLElement
 let root: ReturnType<typeof createRoot>
 
@@ -493,7 +500,8 @@ it('关闭确认期间暂停自动保存：>500ms 不落盘，取消后 dirty �
   await act(async () => {
     cancel!.click()
   })
-  await settle()
+  // 取消会恢复自动保存并重新排队；只冲刷微任务，避免长 settle 跨过 500ms 防抖
+  await flushMicrotasks()
   // 取消：不写盘、窗口保留、dirty 保持
   expect(windowApi.destroy).not.toHaveBeenCalled()
   expect(written[`${DIR}\\a.md`]).toBeUndefined()

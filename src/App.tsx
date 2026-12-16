@@ -903,7 +903,7 @@ export default function App() {
       if (choice === 'cancel') return false
       if (choice === 'extra') return saveAsDraft(tabId)
     }
-    return saveTab(tabId)
+    return saveTab(tabId, { force: true })
   }
 
   /**
@@ -1157,12 +1157,19 @@ export default function App() {
     suspendAutoSave()
     const settle = (allowed: boolean): boolean => {
       resumeAutoSave()
+      if (!allowed) {
+        // 取消 / 保存失败：恢复自动保存，并对仍在编辑的 dirty 文件标签重新排队
+        const active = getTab(activeTabIdRef.current)
+        if (active && active.dirty && active.path !== null && active.unsupportedReason === null) {
+          scheduleSave(active.id)
+        }
+      }
       return allowed
     }
     try {
       const choice = await openPrompt(
         '退出前保存更改？',
-        `有 ${unsaved} 个标签包含未保存的修改。${hasDraft ? '未保存的草稿将逐个弹出「另存为」。' : ''}`,
+        `有 ${unsaved} 个标签包含未保存的修改。${hasDraft ? '未保存的草稿将逐个弹出「另存为」。' : ''}确认期间已暂停自动保存。`,
         { confirmLabel: '保存并退出', extraLabel: '不保存并退出', danger: true },
       )
       if (choice === 'cancel') {

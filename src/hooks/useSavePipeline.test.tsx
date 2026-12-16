@@ -13,7 +13,7 @@ vi.mock('../api', () => ({
   errMsg: (e: unknown) => (e instanceof Error ? e.message : String(e)),
 }))
 
-import { useSavePipeline } from './useSavePipeline'
+import { useSavePipeline, isAutoSaveSuspended } from './useSavePipeline'
 import type { SavePipelineApi } from './useSavePipeline'
 
 type Deps = Parameters<typeof useSavePipeline>[0]
@@ -125,7 +125,7 @@ describe('useSavePipeline 自动保存暂停', () => {
     expect(tabs[0].dirty).toBe(true)
   })
 
-  it('暂停期间显式 saveTab 仍然落盘（「保存并退出」依赖）', async () => {
+  it('暂停期间显式 saveTab（force）仍然落盘（「保存并退出」依赖）', async () => {
     const deps = await mount()
     const id = tabs[0].id
     deps.contentRef.current.set(id, '# A\n\nAAA!')
@@ -133,9 +133,62 @@ describe('useSavePipeline 自动保存暂停', () => {
       apiRef.current!.suspendAutoSave()
     })
     await act(async () => {
-      await apiRef.current!.saveTab(id)
+      await apiRef.current!.saveTab(id, { force: true })
     })
     expect(api.writeFile).toHaveBeenCalledTimes(1)
     expect(tabs[0].dirty).toBe(false)
+  })
+
+  it('暂停期间自动路径 saveTab（不带 force）被最后一道闸门拦住', async () => {
+    const deps = await mount()
+    const id = tabs[0].id
+    deps.contentRef.current.set(id, '# A\n\nAAA!')
+    act(() => {
+      apiRef.current!.suspendAutoSave()
+    })
+    let result = true
+    await act(async () => {
+      result = await apiRef.current!.saveTab(id)
+    })
+    expect(result).toBe(false)
+    expect(api.writeFile).not.toHaveBeenCalled()
+    expect(tabs[0].dirty).toBe(true)
+    expect(isAutoSaveSuspended()).toBe(true)
+  })
+
+  it('模块级暂停协调器：一个实例暂停后，另一个实例的防抖也不写盘', async () => {
+    const depsA = makeDeps()
+    const depsB = makeDeps()
+    const refA: MutableRefObject<SavePipelineApi | null> = { current: null }
+    const refB: MutableRefObject<SavePipelineApi | null> = { current: null }
+    await act(async () => {
+      root.render(
+        <>
+          <Harness deps={depsA} apiRef={refA} />
+          <Harness deps={depsB} apiRef={refB} />
+        </>,
+      )
+    })
+    await act(async () => {})
+    expect(refA.current).not.toBeNull()
+    expect(refB.current).not.toBeNull()
+    const id = tabs[0].id
+    depsB.contentRef.current.set(id, '# A\n\nBBB')
+    act(() => {
+      refB.current!.scheduleSave(id)
+    })
+    // 由另一个实例发起暂停：B 的防抖回调也必须看到暂停标记
+    act(() => {
+      refA.current!.suspendAutoSave()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(api.writeFile).not.toHaveBeenCalled()
+    expect(isAutoSaveSuspended()).toBe(true)
+    act(() => {
+      refA.current!.resumeAutoSave()
+    })
+    expect(isAutoSaveSuspended()).toBe(false)
   })
 })
