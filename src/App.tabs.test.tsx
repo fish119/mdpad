@@ -55,8 +55,20 @@ vi.mock('./api', async (importOriginal) => {
     exitApp: async () => {},
   }
 })
+/** 窗口 API：捕获 onCloseRequested 回调，便于用例模拟用户点击关闭按钮 */
+const windowApi = vi.hoisted(() => ({
+  closeHandlers: [] as ((event: { preventDefault: () => void }) => void)[],
+  destroy: vi.fn(async () => {}),
+}))
 vi.mock('@tauri-apps/api/window', () => ({
-  getCurrentWindow: () => ({ show: () => Promise.resolve() }),
+  getCurrentWindow: () => ({
+    show: () => Promise.resolve(),
+    onCloseRequested: async (handler: (event: { preventDefault: () => void }) => void) => {
+      windowApi.closeHandlers.push(handler)
+      return () => {}
+    },
+    destroy: windowApi.destroy,
+  }),
 }))
 vi.mock('@tauri-apps/api/webview', () => ({
   getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }),
@@ -124,6 +136,8 @@ beforeEach(() => {
   saveTarget = null
   targetExists = false
   for (const k of Object.keys(written)) delete written[k]
+  windowApi.closeHandlers.length = 0
+  windowApi.destroy.mockClear()
   document.body.innerHTML = ''
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -409,4 +423,65 @@ it('工作区外文件外部变更自动重载并提示', async () => {
   } finally {
     delete FILES[outside]
   }
+})
+
+/** 触发一次窗口关闭请求（Tauri onCloseRequested 回调） */
+async function requestWindowClose() {
+  const event = { preventDefault: vi.fn() }
+  const handler = windowApi.closeHandlers.at(-1)
+  expect(handler).toBeDefined()
+  await act(async () => {
+    handler!(event)
+  })
+  await settle()
+  return event
+}
+
+// B1：无未保存内容时关闭窗口不弹确认，同步拦截后直接销毁窗口（交互 ≤ 1 次点击）
+it('无未保存内容时关闭窗口：同步拦截后直接退出，不弹确认', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  const event = await requestWindowClose()
+  expect(event.preventDefault).toHaveBeenCalledTimes(1)
+  expect(windowApi.destroy).toHaveBeenCalledTimes(1)
+  expect(host.textContent).not.toContain('退出前保存更改？')
+})
+
+// B1：有未保存内容时关闭窗口弹一次确认；取消后窗口仍在、内容不变，再次关闭仍能弹
+it('有未保存内容时关闭窗口：弹一次确认，取消后内容不变且可再次关闭', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  const event = await requestWindowClose()
+  expect(event.preventDefault).toHaveBeenCalledTimes(1)
+  expect(host.textContent).toContain('退出前保存更改？')
+  expect(windowApi.destroy).not.toHaveBeenCalled()
+  const cancel = [...host.querySelectorAll('button')].find((b) => b.textContent === '取消')
+  expect(cancel).toBeDefined()
+  await act(async () => {
+    cancel!.click()
+  })
+  await settle()
+  // 取消后不退出、正文与标签原样保留
+  expect(windowApi.destroy).not.toHaveBeenCalled()
+  expect(tabTitles()).toEqual(['a.md'])
+  expect(editorText()).toBe('AAAA!')
+  // 再次关闭仍能弹出确认
+  await requestWindowClose()
+  expect(host.textContent).toContain('退出前保存更改？')
+})
+
+// B1：确认「不保存并退出」后销毁窗口，并启动强退计时
+it('确认不保存并退出：销毁窗口', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  await requestWindowClose()
+  const discard = [...host.querySelectorAll('button')].find((b) => b.textContent === '不保存并退出')
+  expect(discard).toBeDefined()
+  await act(async () => {
+    discard!.click()
+  })
+  await settle()
+  expect(windowApi.destroy).toHaveBeenCalledTimes(1)
 })
