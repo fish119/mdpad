@@ -251,7 +251,15 @@ export default function App() {
     editVersionRef,
     setError,
   })
-  const { scheduleSave, cancelPendingSave, flushPendingSave, saveTab, waitForPendingWritesFor } = savePipeline
+  const {
+    scheduleSave,
+    cancelPendingSave,
+    flushPendingSave,
+    saveTab,
+    waitForPendingWritesFor,
+    suspendAutoSave,
+    resumeAutoSave,
+  } = savePipeline
 
   // ---------------- 关闭拦截 / 二次强退（窗口关闭事件收拢在 useCloseGuard） ----------------
   const closeGuard = useCloseGuard({ resolveClose: handleCloseRequest })
@@ -1143,22 +1151,30 @@ export default function App() {
     const unsaved = countUnsavedTabs(tabsRef.current)
     if (unsaved === 0) return true
     const hasDraft = tabsRef.current.some((tab) => tab.dirty && tab.path === null)
-    const choice = await openPrompt(
-      '退出前保存更改？',
-      `有 ${unsaved} 个标签包含未保存的修改。${hasDraft ? '未保存的草稿将逐个弹出「另存为」。' : ''}`,
-      { confirmLabel: '保存并退出', extraLabel: '不保存并退出', danger: true },
-    )
-    if (choice === 'cancel') return false
-    for (const tab of tabsRef.current.filter((t) => t.dirty)) {
-      if (!getTab(tab.id)) continue
-      if (choice === 'confirm') {
-        // 草稿逐个走另存为；任一保存失败或取消则留在应用
-        if (!(await saveTabOrDraft(tab.id))) return false
-      } else {
-        discardTabChanges(tab.id)
+    // 确认期间暂停自动保存：用户抉择必然超过 500ms 防抖，若继续自动落盘，
+    // 「不保存并退出」会变成空操作、确认框也会变成过期提示。
+    suspendAutoSave()
+    try {
+      const choice = await openPrompt(
+        '退出前保存更改？',
+        `有 ${unsaved} 个标签包含未保存的修改。${hasDraft ? '未保存的草稿将逐个弹出「另存为」。' : ''}`,
+        { confirmLabel: '保存并退出', extraLabel: '不保存并退出', danger: true },
+      )
+      if (choice === 'cancel') return false
+      for (const tab of tabsRef.current.filter((t) => t.dirty)) {
+        if (!getTab(tab.id)) continue
+        if (choice === 'confirm') {
+          // 草稿逐个走另存为；任一保存失败或取消则留在应用
+          if (!(await saveTabOrDraft(tab.id))) return false
+        } else {
+          discardTabChanges(tab.id)
+        }
       }
+      return true
+    } finally {
+      // 取消 / 保存失败：恢复自动保存，内容保持 dirty；确认退出时进程随后销毁
+      resumeAutoSave()
     }
-    return true
   }
 
   /** 后端关闭拦截（app:exit-requested）与前端 onCloseRequested 共用同一入口，内部去重 */

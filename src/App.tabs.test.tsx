@@ -28,6 +28,8 @@ const listeners: Record<string, (event: { payload: unknown }) => void> = {}
 /** 可变的另存为结果与「目标是否已存在」结果 */
 let saveTarget: string | null = null
 let targetExists = false
+/** 写盘失败开关 + 写盘发生时 destroy 已被调用的次数（用于断言「先落盘再销毁」） */
+const fsState = vi.hoisted(() => ({ failWrite: false, destroyCallsAtWrite: -1 }))
 
 vi.mock('./api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api')>()
@@ -41,6 +43,8 @@ vi.mock('./api', async (importOriginal) => {
       return FILES[p]
     },
     writeFile: async (p: string, content: string) => {
+      if (fsState.failWrite) throw new Error('disk full')
+      fsState.destroyCallsAtWrite = windowApi.destroy.mock.calls.length
       written[p] = content
     },
     takePendingOpenFile: async () => null,
@@ -138,6 +142,8 @@ beforeEach(() => {
   for (const k of Object.keys(written)) delete written[k]
   windowApi.closeHandlers.length = 0
   windowApi.destroy.mockClear()
+  fsState.failWrite = false
+  fsState.destroyCallsAtWrite = -1
   document.body.innerHTML = ''
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -468,22 +474,19 @@ it('有未保存内容时关闭窗口：弹一次确认，取消后内容不变'
   expect(editorText()).toBe('AAAA!')
 })
 
-// B1（B1-5 回归）：取消后立即再次关闭仍要重新弹确认。
-// 必须用草稿标签：文件标签的 500ms 防抖自动保存会把 dirty 清掉，
-// 第二次关闭「无未保存内容」不弹确认是正确行为，不能拿它当重入用例。
-it('取消后立即再次关闭：草稿标签仍会重新弹确认', async () => {
+// B1-6：关闭确认 pending 期间必须暂停自动保存。
+// 用户抉择必然 >500ms 防抖，若不暂停，内容会先落盘，「不保存并退出」失效且确认框变成过期提示。
+it('关闭确认期间暂停自动保存：>500ms 不落盘，取消后 dirty 保持且可再次确认', async () => {
   await mountApp()
-  const newDraft = [...host.querySelectorAll('button')].find((b) =>
-    b.textContent?.startsWith('新建草稿'),
-  )
-  expect(newDraft).toBeDefined()
-  await act(async () => {
-    newDraft!.click()
-  })
-  await settle()
+  await openFile(`${DIR}\\a.md`)
   await makeDirty()
-  // 草稿永不自动保存，dirty 稳定存在
   await requestWindowClose()
+  expect(host.textContent).toContain('退出前保存更改？')
+  // 用户停留在确认框上（超过 500ms 防抖）：期间不得产生任何写盘
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 700))
+  })
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
   expect(host.textContent).toContain('退出前保存更改？')
   const cancel = [...host.querySelectorAll('button')].find((b) => b.textContent === '取消')
   expect(cancel).toBeDefined()
@@ -491,16 +494,19 @@ it('取消后立即再次关闭：草稿标签仍会重新弹确认', async () =
     cancel!.click()
   })
   await settle()
+  // 取消：不写盘、窗口保留、dirty 保持
   expect(windowApi.destroy).not.toHaveBeenCalled()
-  expect(host.textContent).not.toContain('退出前保存更改？')
-  // 取消后立刻再触发一次关闭：不能被上一次的 busy 状态吞掉
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
+  expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+  expect(editorText()).toBe('AAAA!')
+  // 取消后再次关闭仍要重新弹确认（内容仍是未保存状态）
   await requestWindowClose()
   expect(host.textContent).toContain('退出前保存更改？')
   expect(windowApi.destroy).not.toHaveBeenCalled()
 })
 
-// B1：确认「不保存并退出」后销毁窗口，并启动强退计时
-it('确认不保存并退出：销毁窗口', async () => {
+// B1：确认「不保存并退出」不写盘，直接销毁窗口
+it('确认不保存并退出：不写盘直接销毁窗口', async () => {
   await mountApp()
   await openFile(`${DIR}\\a.md`)
   await makeDirty()
@@ -511,5 +517,41 @@ it('确认不保存并退出：销毁窗口', async () => {
     discard!.click()
   })
   await settle()
+  expect(written[`${DIR}\\a.md`]).toBeUndefined()
   expect(windowApi.destroy).toHaveBeenCalledTimes(1)
+})
+
+// B1：确认「保存并退出」先完成落盘，成功后才销毁窗口
+it('确认保存并退出：先落盘再销毁窗口', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  await requestWindowClose()
+  const saveExit = [...host.querySelectorAll('button')].find((b) => b.textContent === '保存并退出')
+  expect(saveExit).toBeDefined()
+  await act(async () => {
+    saveExit!.click()
+  })
+  await settle()
+  expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+  // 写盘发生时 destroy 还未被调用：顺序必须是先落盘后销毁
+  expect(fsState.destroyCallsAtWrite).toBe(0)
+  expect(windowApi.destroy).toHaveBeenCalledTimes(1)
+})
+
+// B1：保存失败不得关闭窗口，内容与 dirty 保留
+it('保存并退出失败：不销毁窗口', async () => {
+  fsState.failWrite = true
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await makeDirty()
+  await requestWindowClose()
+  const saveExit = [...host.querySelectorAll('button')].find((b) => b.textContent === '保存并退出')
+  expect(saveExit).toBeDefined()
+  await act(async () => {
+    saveExit!.click()
+  })
+  await settle()
+  expect(windowApi.destroy).not.toHaveBeenCalled()
+  expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
 })

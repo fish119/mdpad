@@ -22,6 +22,10 @@ export interface SavePipelineApi {
   waitForPendingWritesFor: (rootPath: string) => Promise<void>
   /** 作废 rootPath（含子路径）下的在飞写盘记录（路径已不存在时的兜底） */
   invalidatePendingWritesFor: (rootPath: string) => void
+  /** 暂停自动保存：取消已排队的防抖任务，暂停期间不再安排新的自动写盘 */
+  suspendAutoSave: () => void
+  /** 恢复自动保存：后续编辑重新排队；暂停期间被取消的待保存不会自动补写 */
+  resumeAutoSave: () => void
 }
 
 /**
@@ -40,6 +44,17 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
   /** pathKey(path) -> 写入序号：跟踪每个路径在飞写盘，供删除 / 重命名 / 移动前等待 */
   const inFlightRef = useRef(new Map<string, { seq: number; path: string }>())
   const writeSeqRef = useRef(0)
+  /** 自动保存是否被暂停（关闭确认期间为 true） */
+  const suspendedRef = useRef(false)
+
+  function suspendAutoSave() {
+    suspendedRef.current = true
+    cancelPendingSave()
+  }
+
+  function resumeAutoSave() {
+    suspendedRef.current = false
+  }
 
   function cancelPendingSave(tabId?: string) {
     const pending = saveTimerRef.current
@@ -50,6 +65,11 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
   }
 
   function flushPendingSave(tabId?: string) {
+    // 暂停期间不得借「切换标签 / 刷新」等路径把内容补写出去
+    if (suspendedRef.current) {
+      cancelPendingSave(tabId)
+      return
+    }
     const pending = saveTimerRef.current
     if (!pending) return
     if (tabId !== undefined && pending.tabId !== tabId) return
@@ -60,6 +80,9 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
 
   /** 自动保存防抖（500ms）。全局只保留一个待保存任务 */
   function scheduleSave(tabId: string) {
+    // 关闭确认期间暂停自动保存：否则用户抉择（必然 >500ms）时内容已落盘，
+    // 「不保存并退出」失效、确认框变成过期提示
+    if (suspendedRef.current) return
     const pending = saveTimerRef.current
     if (pending) {
       window.clearTimeout(pending.timer)
@@ -131,5 +154,7 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
     saveTab,
     waitForPendingWritesFor,
     invalidatePendingWritesFor,
+    suspendAutoSave,
+    resumeAutoSave,
   }
 }

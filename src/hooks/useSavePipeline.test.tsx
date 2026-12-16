@@ -1,0 +1,141 @@
+// @vitest-environment happy-dom
+import { act, useEffect } from 'react'
+import type { MutableRefObject } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Tab } from '../types'
+import { createFileTab } from '../utils/tabs'
+
+const api = vi.hoisted(() => ({ writeFile: vi.fn(async (_path: string, _content: string) => {}) }))
+
+vi.mock('../api', () => ({
+  writeFile: api.writeFile,
+  errMsg: (e: unknown) => (e instanceof Error ? e.message : String(e)),
+}))
+
+import { useSavePipeline } from './useSavePipeline'
+import type { SavePipelineApi } from './useSavePipeline'
+
+type Deps = Parameters<typeof useSavePipeline>[0]
+
+function Harness({ deps, apiRef }: { deps: Deps; apiRef: MutableRefObject<SavePipelineApi | null> }) {
+  const instance = useSavePipeline(deps)
+  useEffect(() => {
+    apiRef.current = instance
+  })
+  return null
+}
+
+let host: HTMLElement
+let root: ReturnType<typeof createRoot>
+let apiRef: MutableRefObject<SavePipelineApi | null>
+let tabs: Tab[]
+let errors: string[]
+
+function makeDeps(): Deps {
+  const contentRef = { current: new Map<string, string>() }
+  const editVersionRef = { current: new Map<string, number>() }
+  return {
+    getTab: (id) => tabs.find((tab) => tab.id === id),
+    updateTab: (id, patch) => {
+      tabs = tabs.map((tab) => (tab.id === id ? { ...tab, ...patch } : tab))
+    },
+    contentRef,
+    editVersionRef,
+    setError: (message) => errors.push(message),
+  } as Deps
+}
+
+async function mount(deps = makeDeps()) {
+  await act(async () => {
+    root.render(<Harness deps={deps} apiRef={apiRef} />)
+  })
+  await act(async () => {})
+  return deps
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  document.body.innerHTML = ''
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  apiRef = { current: null }
+  api.writeFile.mockClear()
+  errors = []
+  const tab = createFileTab('E:\\docs\\a.md', 'a.md', '# A\n\nAAA')
+  tabs = [{ ...tab, dirty: true }]
+})
+
+afterEach(async () => {
+  await act(async () => {
+    root.unmount()
+  })
+  vi.useRealTimers()
+})
+
+describe('useSavePipeline 自动保存暂停', () => {
+  it('暂停后取消已排队任务：1000ms 内不产生写盘，恢复后也不会自动补写', async () => {
+    const deps = await mount()
+    const id = tabs[0].id
+    deps.contentRef.current.set(id, '# A\n\nAAA!')
+    act(() => {
+      apiRef.current!.scheduleSave(id)
+    })
+    act(() => {
+      apiRef.current!.suspendAutoSave()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(api.writeFile).not.toHaveBeenCalled()
+    // 恢复自动保存只放行后续排队，不补写确认期间被取消的内容
+    act(() => {
+      apiRef.current!.resumeAutoSave()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(api.writeFile).not.toHaveBeenCalled()
+    // 恢复后新的编辑照常自动保存
+    act(() => {
+      apiRef.current!.scheduleSave(id)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600)
+    })
+    expect(api.writeFile).toHaveBeenCalledTimes(1)
+    expect(tabs[0].dirty).toBe(false)
+  })
+
+  it('暂停期间新的 scheduleSave 被忽略，不排队也不写盘', async () => {
+    const deps = await mount()
+    act(() => {
+      apiRef.current!.suspendAutoSave()
+    })
+    deps.contentRef.current.set(tabs[0].id, '# A\n\nAAA!')
+    act(() => {
+      apiRef.current!.scheduleSave(tabs[0].id)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(api.writeFile).not.toHaveBeenCalled()
+    expect(tabs[0].dirty).toBe(true)
+  })
+
+  it('暂停期间显式 saveTab 仍然落盘（「保存并退出」依赖）', async () => {
+    const deps = await mount()
+    const id = tabs[0].id
+    deps.contentRef.current.set(id, '# A\n\nAAA!')
+    act(() => {
+      apiRef.current!.suspendAutoSave()
+    })
+    await act(async () => {
+      await apiRef.current!.saveTab(id)
+    })
+    expect(api.writeFile).toHaveBeenCalledTimes(1)
+    expect(tabs[0].dirty).toBe(false)
+  })
+})
