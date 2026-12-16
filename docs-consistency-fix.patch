@@ -1,0 +1,696 @@
+diff --git a/docs/PLAN.md b/docs/PLAN.md
+index c1b8fee..0c0c0db 100644
+--- a/docs/PLAN.md
++++ b/docs/PLAN.md
+@@ -3,101 +3,13 @@
+ > ⚠️ **历史归档，不再随版本更新**：本文件仅保留 V1 实施记录供追溯（停留在 v1.0.2）。
+ > 自 v1.0.3 起，范围冻结与任务推进一律以 `docs/releases/v<版本>.md` 版本卡 +
+ > `docs/workflow.md`（任务分级 / 任务卡 / 发布纪律）+ `docs/todo.md` 需求池为准。
+-> 最后更新：2026-12-13（归档标注）；正文最后实质更新：2026-12-12（v1.0.2 发布）。
++> 最后更新：2026-12-16（正文收敛为指针页，旧阶段清单已删除，明细见版本卡与 archive）；正文最后实质更新：2026-12-12（v1.0.2 发布）。
+ > 历史版本：v1.0.0、v1.0.1（已完成，见 Git 标签与 `docs/archive/`）
+-> v1.0.2 复盘：`docs/archive/v1.0.2-development-retrospective.md`（含 R1–R7 必执行改动与待办池）
++> v1.0.2 复盘 R1–R7：复盘原文未入库；结论已并入 `docs/releases/v1.0.2.md` §9 与 `docs/workflow.md` §2.1 / §6 / §7。
+ 
+-## v1.0.2 开发计划
++## v1.0.2 计划（已归档，明细以版本卡为准）
+ 
+-### 范围
+-
+-- 工程基建：E1 质量门禁、E2 版本卡、E3 验收清单、E4 版本号对齐、E5 隔离冒烟、E6 规则去重、E8 性能基线、E9 流程手册（E7 取消：v1.0.1 标签已存在）
+-- 主功能：#1 多标签页 M1（多文档状态、标签栏、切换、未保存提示、关闭确认、重启恢复）
+-- 顺延 v1.0.3：#1 M2、#3、#4
+-- 待澄清：#2、#6
+-
+-### 工程项定义（E1–E9）
+-
+-
+-| 编号  | 定义                                                | 来源            | 归属              |
+-| --- | ------------------------------------------------- | ------------- | --------------- |
+-| E1  | 统一质量检查入口 `scripts/check.mjs`（类型/lint/测试/cargo/外链） | 复盘 10.1 P0    | 阶段 B            |
+-| E2  | 版本卡 `docs/releases/v1.0.2.md`（范围/验收/非目标/风险）       | 复盘 10.1 P0    | 阶段 A            |
+-| E3  | 发布前验收清单 `docs/checklists/pre-release.md`          | 复盘 10.1 P0    | 阶段 B            |
+-| E4  | 版本号单一来源对齐（package/Cargo/tauri.conf/README）        | 复盘 10.1 P0    | 阶段 D            |
+-| E5  | 隔离目录冒烟（复制 exe 到空目录验证启动/文件/保存）                     | 复盘 10.1 P0    | 阶段 D            |
+-| E6  | 规则冲突治理与去重（编号、npx 冲突、符号）                           | 复盘问题 7        | 阶段 B            |
+-| E7  | 补 v1.0.1 Git 标签                                   | 复盘 10.1 P0    | 已取消（标签已存在）      |
+-| E8  | 性能基线（指标/环境/方法/阈值/证据）                              | 复盘 10.2 P1    | 阶段 B 定义、阶段 D 回填 |
+-| E9  | 轻量工作流手册 `docs/workflow.md`                        | 复盘 9.2 / 10.2 | 阶段 B            |
+-
+-
+-> 复盘 10.1 的「固定便携构建入口」已由 `scripts/build-portable.mjs` 覆盖；「最小代码审查门槛」作为阶段 C 的独立 review 任务执行，不占 E 编号。
+-
+-### 阶段
+-
+-- 
+-
+-## 阶段 0 · Pre：仓库整理（目录、文档归档、.gitignore、临时文件清理）+ 存量代码基线审查（v1.0.2 漏做，缺陷顺延至阶段 C 才暴露，已列为后续版本强制门禁）
+-
+-## 阶段 A · 冻结清单：\`docs/releases/v1.0.2.md\`（已完成）
+-
+-## 阶段 B · 工程基建：E1 → E3 → E9 → E6 → E8（已完成）
+-
+-## 阶段 C · #1 多标签页 M1：方案评审（已完成）→ 实现（已完成）→ 检查（已完成）→ 真机验收（4.1–4.10 全部通过）→ 独立审查（已完成，有条件通过：5 严重 + 2 一般必修）→ 必修项修复（S5/S2 后端 → S1/S2/S3/S4/G2/G3 前端）→ 复审
+-
+-## 阶段 C-2 · 存量基线补审（发布前必做，只读）：v1.0.1 未覆盖文件 → 质量门禁加固（clippy disallowed-methods + 红线扫描）→ 修复批次 A → 修复批次 B → 复审 → 阶段 D
+-
+-## 阶段 C-3 · v1.0.2 修复 Phase 1（设计：`docs/design/v1.0.2-fix-phase1.md`）
+-
+-- [x] Part A · 底层数据安全与编辑器防呆（原子写盘、配置损坏保护、写盘保护、任务列表、行尾风格保持；真机验收通过）
+-- [x] Part B · 多标签闭环 + App.tsx 瘦身（Hooks 拆分与监听重构；真机验收通过）
+-
+-> 回滚锚点：`b51e774`（M1 验收提交）。按要求不新建标签，保留历史痕迹；回退时按哈希执行。
+-
+-  ## 阶段 D · 发布（已完成）：[x] E4 版本号对齐 → [x] E5 隔离冒烟（v1.0.2 便携版真机验收通过）→ [x] 标签 `v1.0.2`（7ee7abc）→ [x] 发布说明（版本卡 §9）
+-
+-### 任务命名规范
+-
+-- 格式：`v1.0.2-[类型] 行为描述`，类型：`pre / feat / fix / chore / docs / review`
+-- 一个任务对应一个可验收行为；完成后置顶或删除
+-- 任务名与 commit message、`docs/releases/v1.0.2.md` 条目保持一致
+-
+-### 协作模式（Planner-Executor 分离）
+-
+-- 规划会话只做：定范围、拆任务、写任务卡、验收判定，不直接实现开发任务。
+-- 每个开发任务在新会话/新任务中执行，任务名遵循上方命名规范。
+-- 执行会话必须收到完整任务卡：目标行为、非目标、上下文白名单、验收标准、验证方式、禁止事项、完成定义。
+-- 执行完成后回到规划会话做验收判定，再决定是否进入下一任务。
+-
+-## V1 实施记录（已完成，历史记录不再维护）
+-
+-> 以下「当前执行顺序（V2）」为 V1 时期的历史规划，早已过时，仅存档；现行协作流程见 `docs/workflow.md`。
+-
+-- 
+-  \*\*Step 1：检查并补齐 Windows Rust 编译环境\*\*
+-
+-- 检测 `rustc`、`cargo` 及 Visual Studio C++ Build Tools 是否就绪（用户已有 Node.js 与 Git）。若缺失，给出清晰的一键安装命令并引导用户完成。
+-- 
+-  \\\\\\\*\\\\\\\*Step 2：初始化 Tauri v2 骨架并验证“零 C 盘占用”\\\\\\\*\\\\\\\*
+-  - 初始化 Tauri v2 + React + TS + Vite + Tailwind CSS。
+-  - 按 `project_rules.md` 改造窗口初始化逻辑，将 WebView2 `data_directory` 与配置目录重定向到非 C 盘本地路径。
+-  - **验收标准**：`cargo tauri dev` 成功弹出窗口，且确认 `%LOCALAPPDATA%` 下未生成 `mdpad` 文件夹，而程序数据目录内成功生成了 `webview2` 文件夹。
+-- 
+-  \\\\\\\*\\\\\\\*Step 3：多工作区与本地文件树（Rust + 左侧栏）\\\\\\\*\\\\\\\*
+-  - Rust 实现多根目录配置持久化（`data/config.json`）、目录树读取、新建/重命名/移动文件及 `trash` 回收站删除。
+-  - 前端实现多工作区折叠树、右键菜单与内部拖拽移动文件。
+-- 
+-  \\\\\\\*\\\\\\\*Step 4：Tiptap v3 所见即所得编辑器与大纲导航\\\\\\\*\\\\\\\*
+-  - 集成 `@tiptap/react`、`@tiptap/starter-kit`、`@tiptap/markdown`、`@tiptap/extension-table`。
+-  - 打通点击文件加载、自动防抖保存、`Ctrl+S`、未保存提示以及右侧实时 TOC 大纲跳转。
+-- 
+-  \\\\\\\*\\\\\\\*Step 5：攻克 Excel 表格双向复制粘贴（重点验收）\\\\\\\*\\\\\\\*
+-  - 独立实现 `src/utils/tableClipboard.ts`，并编写 Vitest 单元测试覆盖空单元格、空格、无表头表格等规整场景。
+-  - 接入编辑器 `paste` / `copy` 拦截及“复制为 Excel”悬浮按钮。
+-  - **验收标准**：打开本地 Excel 实测双向复制粘贴，格式规整、无多列粘成一列的问题。
+-- 
+-  \\\\\\\*\\\\\\\*Step 6：文件外部变更监听与 Portable 便携版构建\\\\\\\*\\\\\\\*
+-  - Rust 增加 `notify` 监听，避免外部工具修改文件后未同步；微调界面留白、字体与表格样式。
+-  - 执行 `cargo tauri build --no-bundle` 输出便携版 `mdpad.exe`，拷贝到独立测试目录实测零 C 盘占用。
+-  - V1 Release 前追加本地系统字体设置：本机字体枚举、极简设置弹窗、实时预览与便携配置持久化，已验收。
+\ No newline at end of file
++- 范围：#1 多标签页 M1 + E1–E9 工程基建（E7 取消：v1.0.1 标签已存在）；结果见 `docs/releases/v1.0.2.md`。
++- 工程项 E1–E9 定义、阶段 0/A/B/C/D 执行顺序与回滚锚点已随计划完成而失效，历史原文不再保留于本文件；如需追溯请查 `docs/releases/v1.0.2.md` §6 任务清单与 `docs/code-review-reports/v1.0.2-audit-consolidated.md`。
++- 任务命名（`v<版本>-[类型] 描述`）与 Planner-Executor 分离规范已由 `docs/workflow.md` §3 / §5 承载，本文件不再重复。
++- V1 实施 Step 1–6 已完成并验收，结论：零 C 盘占用、便携 `data/`、Tiptap 所见即所得、Excel 双向粘贴、TOC 均已在 v1.0.0–v1.0.2 交付。
+diff --git a/docs/PRD.md b/docs/PRD.md
+index 70067c7..aae8e4e 100644
+--- a/docs/PRD.md
++++ b/docs/PRD.md
+@@ -55,4 +55,4 @@
+ 
+ ## V2 备忘（V1 不做）
+ 
+-- 本地图片粘贴自动存盘、深色/浅色主题切换、无边框现代标题栏、`Ctrl+P` 快搜与全局搜索、PDF/HTML 导出。
+\ No newline at end of file
++- 本地图片粘贴自动存盘、深色/浅色主题切换、无边框现代标题栏、全局快搜与全文搜索（快捷键待定，不得占用 `Ctrl+O` 系统文件框与 `Ctrl+P` 打印）、PDF/HTML 导出。
+\ No newline at end of file
+diff --git a/docs/archive/todo-v1.0.3.md b/docs/archive/todo-v1.0.3.md
+index 9c5b1e2..6f0e6c8 100644
+--- a/docs/archive/todo-v1.0.3.md
++++ b/docs/archive/todo-v1.0.3.md
+@@ -33,5 +33,5 @@
+ 
+ ## 更早版本（v1.0.2 及以前）
+ 
+-- **v1.0.2**（`7ee7abc`）：#1 多标签页 M1、E1–E9 工程基建、Phase 1 Part A/B 数据安全与竞态修复（见 `docs/releases/v1.0.2.md` 与 `docs/archive/v1.0.2-development-retrospective.md`）。
+-- **v1.0.0 / v1.0.1**：本地字体选择、三栏拖拽、正文宽度百分比、独立文件直开与启动秒开优化（见 Git 标签与 `docs/archive/v1.0.0-v1.0.1-development-retrospective.md`）。
++- **v1.0.2**（`7ee7abc`）：#1 多标签页 M1、E1–E9 工程基建、Phase 1 Part A/B 数据安全与竞态修复（见 `docs/releases/v1.0.2.md` 与 `docs/checklists/pre-release-v1.0.2.md`）。
++- **v1.0.0 / v1.0.1**：本地字体选择、三栏拖拽、正文宽度百分比、独立文件直开与启动秒开优化（见 Git 标签 `v1.0.0` / `v1.0.1` 与 `docs/PRD.md` §2）。
+diff --git a/docs/checklists/pre-release-v1.0.2.md b/docs/checklists/pre-release-v1.0.2.md
+new file mode 100644
+index 0000000..45af175
+--- /dev/null
++++ b/docs/checklists/pre-release-v1.0.2.md
+@@ -0,0 +1,99 @@
++# 马克本 (MDPad) 发布前验收清单 — v1.0.2
++
++> 版本：v1.0.2（历史实例；内容为 2026-12-16 从 `docs/checklists/pre-release.md` 原样搬入的 v1.0.2 验收记录，未改动勾选与证据）
++> 用途：便携版 / 正式版发布前逐项勾选，每项必须留下「证据位置」。
++> 依据：`docs/workflow.md` §7 发布纪律（R3 门禁反向验证、R6 按代码核对）；A–E 五组门禁沿用 v1.0.0–v1.0.2 复盘结论（复盘原文未入库，结论已并入本清单与 `docs/workflow.md` §7）。
++
++## 0. 使用说明
++
++- 每次发布复制空白模板 `pre-release.md` 为 `docs/checklists/pre-release-v<版本>.md`，重置全部勾选与证据后逐项填写。
++- **证据为空即视为未通过**，不得凭「计划里写了」或「应该没问题」勾选。
++- F 组为 v1.0.2 复盘新增，用于防止「发布说明写了未交付内容」与「门禁空跑」。
++
++## A. 代码与静态检查
++
++
++| 勾选  | 检查项               | 证据位置                                          |
++| :---: | ----------------- | :--------------------------------------------- |
++| ☑   | TypeScript 类型检查通过 | `logs/check-*.log`（`npm run check` 第 1 步）     |
++| ☑   | Lint 通过           | `logs/check-*.log`（`npm run check` 第 2 步）     |
++| ☑   | Rust 检查通过         | `logs/check-*.log`（`npm run check` 第 4 步）     |
++| ☑   | 未引入外部网络资源         | `logs/check-*.log`（`npm run check` 第 5 步外链扫描） |
++| ☑   | 工作区没有混入无关变更       | `git status` / `git diff --stat`              |
++| ☐   | 门禁每一步均非空跑（反向验证已做）  | 各步骤反向验证输出（见 F 组，R3）              |
++
++
++## B. 自动化测试
++
++
++| 勾选  | 检查项            | 证据位置                                             |
++| :---: | -------------- | :------------------------------------------------ |
++| ☑   | 前端测试通过         | `logs/check-*.log`（`npm run check` 第 3 步 vitest） |
++| ☑   | Rust 单元测试通过    | `cargo test` 输出（cwd: `src-tauri`）                |
++| ☑   | 本次变更对应的回归用例已执行 | 任务卡「验证方式」记录                                      |
++| ☑   | 已知未覆盖范围已记录     | 任务完成定义「未覆盖范围」                                    |
++
++
++## C. 开发环境验收
++
++
++| 勾选  | 检查项                    | 证据位置                   |
++| :---: | ---------------------- | :---------------------- |
++| ☑   | 首次启动正常                 | `cargo tauri dev` 实测记录 |
++| ☑   | 核心文件操作正常（新建/重命名/删除/移动） | 实测记录                   |
++| ☑   | 编辑、自动保存、手动保存正常         | 实测记录                   |
++| ☑   | 未保存内容切换确认正常            | 实测记录                   |
++| ☑   | 工作区内与工作区外文件均正常         | 实测记录                   |
++| ☑   | 拖拽、快捷键、右键入口正常          | 实测记录                   |
++| ☑   | 单实例二次启动正常              | 实测记录                   |
++| ☑   | 外部修改同步与防回环正常           | 实测记录                   |
++
++
++## D. 便携环境验收
++
++
++| 勾选  | 检查项                | 证据位置                              |
++| :---: | ------------------ | :--------------------------------- |
++| ☑   | 从隔离空目录启动           | 复制 exe 到空目录实测记录                   |
++| ☑   | `data/` 生成在 exe 同级 | 目录结构截图 / 记录                       |
++| ☑   | 未向 AppData 写入应用数据  | `%APPDATA%` / `%LOCALAPPDATA%` 检查 |
++| ☑   | 重启后配置保留            | 二次启动实测记录                          |
++| ☑   | 断网状态下核心功能正常        | 断网实测记录                            |
++| ☑   | 复制到含中文或空格的路径仍可运行   | 实测记录                              |
++| ☑   | 产物版本、文件名、文档一致      | `docs/releases/v1.0.2.md`         |
++
++
++## E. 发布归档
++
++
++| 勾选  | 检查项                                                | 证据位置                      |
++| :---: | -------------------------------------------------- | :------------------------- |
++| ☑   | 版本号一致（package.json / Cargo.toml / tauri.conf.json） | 版本对齐记录：均为 1.0.2（2026-12-12） |
++| ☑   | 发布说明完整                                             | `docs/releases/v1.0.2.md` §9 |
++| ☑   | 标签指向正确提交                                           | `v1.0.2` → `7ee7abc`（git log v1.0.2） |
++| ☑   | 压缩包与校验值已生成                                         | 单 exe 交付，SHA256 见版本卡 §9.1（未生成压缩包） |
++| ☑   | 已知问题已记录                                            | `docs/releases/v1.0.2.md` §9.4 |
++| ☑   | 验收人与日期已记录                                          | 见本清单末尾                 |
++
++
++## F. 交付项与门禁真实性核对（R3 / R6，v1.0.2 复盘新增）
++
++
++| 勾选  | 检查项                                        | 证据位置                          |
++| :---: | ------------------------------------------ | :---------------------------- |
++| ☐   | 发布说明每条「已交付」都能指到具体文件/函数/配置项/日志               | 逐条证据清单（附在版本卡 §9 或本清单附件）        |
++| ☐   | 按代码核对而非按计划核对（对照任务卡逐条确认是否真的落地）              | 核对记录：任务名 → 落地位置 / 未落地原因        |
++| ☐   | 未执行的任务卡已移入「已知问题 / 顺延」并在变更记录说明              | 版本卡 §9.4 + 变更记录                |
++| ☐   | 新增或修改的门禁步骤已做反向验证（故意违规 → 确认失败）              | 反向验证失败输出（贴日志或本清单附件）           |
++| ☐   | 存量基线审查已完成且严重及以上必修项清零（R1）                   | `docs/code-review-reports/` 报告 + 修复提交 |
++| ☐   | 重构类任务的可测量指标已达成（R5，如行数上限）                   | 指标实测值 vs 任务卡阈值                 |
++| ☐   | 高风险任务按设计分步提交，每步可独立回滚（R7）                   | `git log --oneline` 分步提交记录     |
++
++
++---
++
++- 验收人：用户（真机验收）
++- 验收日期：2026-12-12
++- 验收产物：`mdpad.exe` v1.0.2，10,348,544 字节（SHA256 `06955584…013D`）
++- 检查证据：`logs/check-20261212-134115.log`、`cargo test`（3 passed）、`docs/releases/v1.0.2.md` §9.5
++- v1.0.2 遗留说明：F 组为该版发布后复盘新增，未参与 v1.0.2 验收；当时 §9.2 误记 clippy 门禁已交付，已修正并顺延（见版本卡 §9.4）。F 组自 v1.0.3 起强制执行。
+diff --git a/docs/checklists/pre-release-v1.0.3.md b/docs/checklists/pre-release-v1.0.3.md
+index 7558476..3cf86db 100644
+--- a/docs/checklists/pre-release-v1.0.3.md
++++ b/docs/checklists/pre-release-v1.0.3.md
+@@ -2,8 +2,7 @@
+ 
+ > 版本：v1.0.3（由 `docs/checklists/pre-release.md` 模板复制并重置全部勾选与证据）
+ > 用途：便携版 / 正式版发布前逐项勾选，每项必须留下「证据位置」。
+-> 依据：`docs/archive/v1.0.0-v1.0.1-development-retrospective.md` §11 发布质量门禁（A–E 五组）；
+-> 　　　`docs/archive/v1.0.2-development-retrospective.md` R3 / R6（门禁反向验证、交付项按代码核对）。
++> 依据：`docs/workflow.md` §7 发布纪律（R3 门禁反向验证、R6 按代码核对）；A–E 五组门禁沿用 v1.0.0–v1.0.2 复盘结论（复盘原文未入库，结论已并入本清单与 `docs/workflow.md` §7）。
+ 
+ ## 0. 使用说明
+ 
+@@ -13,6 +12,8 @@
+ 
+ ## A. 代码与静态检查
+ 
++> 本节与 B 组的结论级摘要已入库：`docs/evidence/v1.0.3-verification.md`（原始日志 `logs/` 为本地产物，未入库）。
++
+ | 勾选 | 检查项 | 证据位置 |
+ | :---: | --- | --- |
+ | ☑ | TypeScript 类型检查通过 | `logs/check-20261213-121150.log`（`npm run check` 第 1 步 `tsc -b`，PASS） |
+@@ -73,7 +74,7 @@
+ 
+ | 勾选 | 检查项 | 证据位置 |
+ | :---: | --- | --- |
+-| ☑ | 发布说明每条「已交付」都能指到具体文件/函数/配置项/日志 | 版本卡 §8 逐条：B0 → `scripts/check.mjs` + `src-tauri/clippy.toml`；B1 → `TiptapEditor.tsx` `StarterKit.configure({ code: false })` + `Code.extend({ excludes: '' })`；B2 → `src/extensions/imagePlaceholder.ts` + `markdownGuard.ts`；B3 → `src/utils/markdownPaste.ts` + `TiptapEditor.tsx` `handlePaste`；B4 → `App.tsx` 捕获阶段 keydown / 右键菜单 / `tauri.conf.json` `devtools:false` + `browserAcceleratorKeys:false`；B4+ → `watcher.rs` `watched_files` + `set_watched_files` + `api.ts` |
++| ☑ | 发布说明每条「已交付」都能指到具体文件/函数/配置项/日志 | 版本卡 §8 逐条 + 结论级摘要 `docs/evidence/v1.0.3-verification.md`：B0 → `scripts/check.mjs` + `src-tauri/clippy.toml`；B1 → `TiptapEditor.tsx` `StarterKit.configure({ code: false })` + `Code.extend({ excludes: '' })`；B2 → `src/extensions/imagePlaceholder.ts` + `markdownGuard.ts`；B3 → `src/utils/markdownPaste.ts` + `TiptapEditor.tsx` `handlePaste`；B4 → `App.tsx` 捕获阶段 keydown / 右键菜单 / `tauri.conf.json` `devtools:false`（`browserAcceleratorKeys:false` 已由 B5 用户裁决移除，不计入交付）；B4+ → `watcher.rs` `watched_files` + `set_watched_files` + `api.ts` |
+ | ☑ | 按代码核对而非按计划核对（对照任务卡逐条确认是否真的落地） | 逐条核对记录见版本卡 §8「代码证据」列；B5 交付项（exe/zip/SHA256）在本卡 §E 回填 |
+ | ☑ | 未执行的任务卡已移入「已知问题 / 顺延」并在变更记录说明 | 版本卡 §3.2 非目标池 + §9（发布定稿时回填 B3 已豁免低危边界等） |
+ | ☑ | 新增或修改的门禁步骤已做反向验证（故意违规 → 确认失败） | `logs/reverse-verify-20261213-113955.log`：注入 `const x: number = 'a'` → TS2322 FAIL；注入 `%APPDATA%` → 红线扫描 FAIL；注入 `std::fs::remove_file` → clippy FAIL；还原后 7/7 PASS |
+@@ -86,4 +87,4 @@
+ - 验收人：用户（真机隔离冒烟）
+ - 验收日期：2026-12-13
+ - 验收产物：`mdpad.exe` v1.0.3，10,404,864 字节（SHA256 `1DC1E2BCE2F662B4004FDF334D745CC2441274D3DEBCCC3A31B2DAFD1A5D4861`）；交付包 `.dev-data/MDPad-v1.0.3-win64-portable.zip` 3,392,618 字节（SHA256 `A0A378CAEB9046D2BF0DA5268349E402B2699C3E778FFF1E92BE4FD6D1063CA5`）
+-- 检查证据：`logs/check-20261213-121150.log`（7/7）、`logs/cargo-test-20261213-113903.log`（3 passed）、`logs/reverse-verify-20261213-113955.log`（4/7 反向验证）
++- 检查证据：`logs/check-20261213-121150.log`（7/7）、`logs/cargo-test-20261213-113903.log`（3 passed）、`logs/reverse-verify-20261213-113955.log`（4/7 反向验证）；结论级摘要（已入库）`docs/evidence/v1.0.3-verification.md`
+diff --git a/docs/checklists/pre-release.md b/docs/checklists/pre-release.md
+index 63f80c4..66dcac4 100644
+--- a/docs/checklists/pre-release.md
++++ b/docs/checklists/pre-release.md
+@@ -1,67 +1,71 @@
+-# 马克本 (MDPad) 发布前验收清单
++# 马克本 (MDPad) 发布前验收清单（空白模板）
+ 
+-> 版本：v1.0.3 模板（下方勾选与证据为 v1.0.2 已归档记录，新版本发布时复制本清单并重置勾选）
++> 版本：空白模板（每次发布复制为 `docs/checklists/pre-release-v<版本>.md`；历史实例：`pre-release-v1.0.3.md`、`pre-release-v1.0.2.md`）
+ > 用途：便携版 / 正式版发布前逐项勾选，每项必须留下「证据位置」。
+-> 依据：`docs/archive/v1.0.0-v1.0.1-development-retrospective.md` §11 发布质量门禁（A–E 五组）；
+-> 　　　`docs/archive/v1.0.2-development-retrospective.md` R3 / R6（门禁反向验证、交付项按代码核对）。
++> 依据：`docs/workflow.md` §7 发布纪律（R3 门禁反向验证、R6 按代码核对）；A–E 五组门禁沿用 v1.0.0–v1.0.2 复盘结论（复盘原文未入库，结论已并入本清单与 `docs/workflow.md` §7）。
+ 
+ ## 0. 使用说明
+ 
+-- 每次发布复制本清单为 `docs/checklists/pre-release-v<版本>.md`，重置全部勾选与证据后逐项填写。
++- 每次发布复制本模板为 `docs/checklists/pre-release-v<版本>.md`，重置全部勾选与证据后逐项填写；本模板自身不承载任何版本的验收记录。
+ - **证据为空即视为未通过**，不得凭「计划里写了」或「应该没问题」勾选。
+-- F 组为 v1.0.2 复盘新增，用于防止「发布说明写了未交付内容」与「门禁空跑」。
++- F 组为 v1.0.2 复盘新增，用于防止「发布说明写了未交付内容」与「门禁空跑」；自 v1.0.3 起强制执行。
+ 
+-## A. 代码与静态检查
++## A. 代码与静态检查（现行 `npm run check` 共 7 步，见 `scripts/check.mjs`）
+ 
+ 
+-| 勾选  | 检查项               | 证据位置                                          |
+-| :---: | ----------------- | :--------------------------------------------- |
+-| ☑   | TypeScript 类型检查通过 | `logs/check-*.log`（`npm run check` 第 1 步）     |
+-| ☑   | Lint 通过           | `logs/check-*.log`（`npm run check` 第 2 步）     |
+-| ☑   | Rust 检查通过         | `logs/check-*.log`（`npm run check` 第 4 步）     |
+-| ☑   | 未引入外部网络资源         | `logs/check-*.log`（`npm run check` 第 5 步外链扫描） |
+-| ☑   | 工作区没有混入无关变更       | `git status` / `git diff --stat`              |
+-| ☐   | 门禁每一步均非空跑（反向验证已做）  | 各步骤反向验证输出（见 F 组，R3）              |
++| 勾选  | 检查项                       | 证据位置                                              |
++| :---: | ------------------------- | :------------------------------------------------- |
++| ☐   | TypeScript 类型检查通过         | `logs/check-<时间戳>.log` 第 1 步 `tsc -b`             |
++| ☐   | 铁律红线文本扫描通过                | 同上 第 2 步                                           |
++| ☐   | Lint（oxlint）通过            | 同上 第 3 步                                           |
++| ☐   | 前端测试（vitest）通过            | 同上 第 4 步                                           |
++| ☐   | Rust 检查（cargo check）通过    | 同上 第 5 步                                           |
++| ☐   | Rust clippy 铁律禁令通过        | 同上 第 6 步 `-D clippy::disallowed_methods`           |
++| ☐   | 未引入外部网络资源                 | 同上 第 7 步外链扫描                                       |
++| ☐   | 工作区没有混入无关变更               | `git status --short` / `git diff --stat`           |
++| ☐   | 门禁每一步均非空跑（反向验证已做）         | `logs/reverse-verify-<时间戳>.log`（见 F 组，R3）          |
+ 
+ 
+ ## B. 自动化测试
+ 
+ 
+-| 勾选  | 检查项            | 证据位置                                             |
+-| :---: | -------------- | :------------------------------------------------ |
+-| ☑   | 前端测试通过         | `logs/check-*.log`（`npm run check` 第 3 步 vitest） |
+-| ☑   | Rust 单元测试通过    | `cargo test` 输出（cwd: `src-tauri`）                |
+-| ☑   | 本次变更对应的回归用例已执行 | 任务卡「验证方式」记录                                      |
+-| ☑   | 已知未覆盖范围已记录     | 任务完成定义「未覆盖范围」                                    |
++| 勾选  | 检查项            | 证据位置                                                     |
++| :---: | -------------- | :-------------------------------------------------------- |
++| ☐   | 前端测试通过         | `logs/check-<时间戳>.log` 第 4 步 vitest（记录文件数 / 用例数）          |
++| ☐   | Rust 单元测试通过    | `cargo test` 输出（cwd: `src-tauri`）                          |
++| ☐   | 本次变更对应的回归用例已执行 | 版本卡「变更记录」或任务卡「验证方式」                                       |
++| ☐   | 已知未覆盖范围已记录     | 版本卡 §9「已知问题 / 顺延」                                         |
+ 
+ 
+ ## C. 开发环境验收
+ 
++> 本节一律由用户真机手工执行，AI 不得自动操作 UI / 浏览器 / 截图工具。
++
+ 
+ | 勾选  | 检查项                    | 证据位置                   |
+ | :---: | ---------------------- | :---------------------- |
+-| ☑   | 首次启动正常                 | `cargo tauri dev` 实测记录 |
+-| ☑   | 核心文件操作正常（新建/重命名/删除/移动） | 实测记录                   |
+-| ☑   | 编辑、自动保存、手动保存正常         | 实测记录                   |
+-| ☑   | 未保存内容切换确认正常            | 实测记录                   |
+-| ☑   | 工作区内与工作区外文件均正常         | 实测记录                   |
+-| ☑   | 拖拽、快捷键、右键入口正常          | 实测记录                   |
+-| ☑   | 单实例二次启动正常              | 实测记录                   |
+-| ☑   | 外部修改同步与防回环正常           | 实测记录                   |
++| ☐   | 首次启动正常                 | 版本卡「变更记录」真机记录           |
++| ☐   | 核心文件操作正常（新建/重命名/删除/移动） | 实测记录                   |
++| ☐   | 编辑、自动保存、手动保存正常         | 实测记录                   |
++| ☐   | 未保存内容切换确认正常            | 实测记录                   |
++| ☐   | 工作区内与工作区外文件均正常         | 实测记录                   |
++| ☐   | 拖拽、快捷键、右键入口正常          | 实测记录                   |
++| ☐   | 单实例二次启动正常              | 实测记录                   |
++| ☐   | 外部修改同步与防回环正常           | 实测记录                   |
+ 
+ 
+-## D. 便携环境验收
++## D. 便携环境验收（用户隔离冒烟后回填）
+ 
+ 
+ | 勾选  | 检查项                | 证据位置                              |
+ | :---: | ------------------ | :--------------------------------- |
+-| ☑   | 从隔离空目录启动           | 复制 exe 到空目录实测记录                   |
+-| ☑   | `data/` 生成在 exe 同级 | 目录结构截图 / 记录                       |
+-| ☑   | 未向 AppData 写入应用数据  | `%APPDATA%` / `%LOCALAPPDATA%` 检查 |
+-| ☑   | 重启后配置保留            | 二次启动实测记录                          |
+-| ☑   | 断网状态下核心功能正常        | 断网实测记录                            |
+-| ☑   | 复制到含中文或空格的路径仍可运行   | 实测记录                              |
+-| ☑   | 产物版本、文件名、文档一致      | `docs/releases/v1.0.2.md`         |
++| ☐   | 从隔离空目录启动           | 复制 exe 到空目录实测记录                   |
++| ☐   | `data/` 生成在 exe 同级 | 目录结构截图 / 记录                       |
++| ☐   | 未向 AppData 写入应用数据  | `%APPDATA%` / `%LOCALAPPDATA%` 检查 |
++| ☐   | 重启后配置保留            | 二次启动实测记录                          |
++| ☐   | 断网状态下核心功能正常        | 断网实测记录                            |
++| ☐   | 复制到含中文或空格的路径仍可运行   | 实测记录                              |
++| ☐   | 产物版本、文件名、文档一致      | `docs/releases/v<版本>.md`           |
+ 
+ 
+ ## E. 发布归档
+@@ -69,32 +73,32 @@
+ 
+ | 勾选  | 检查项                                                | 证据位置                      |
+ | :---: | -------------------------------------------------- | :------------------------- |
+-| ☑   | 版本号一致（package.json / Cargo.toml / tauri.conf.json） | 版本对齐记录：均为 1.0.2（2026-12-12） |
+-| ☑   | 发布说明完整                                             | `docs/releases/v1.0.2.md` §9 |
+-| ☑   | 标签指向正确提交                                           | `v1.0.2` → `7ee7abc`（git log v1.0.2） |
+-| ☑   | 压缩包与校验值已生成                                         | 单 exe 交付，SHA256 见版本卡 §9.1（未生成压缩包） |
+-| ☑   | 已知问题已记录                                            | `docs/releases/v1.0.2.md` §9.4 |
+-| ☑   | 验收人与日期已记录                                          | 见本清单末尾                 |
++| ☐   | 版本号一致（package.json / Cargo.toml / tauri.conf.json） | 四处版本号及 Cargo.lock / package-lock.json 同步记录 |
++| ☐   | 发布说明完整                                             | `docs/releases/v<版本>.md` §8 / §9 |
++| ☐   | 标签指向正确提交                                           | `git log v<版本>`           |
++| ☐   | 压缩包与校验值已生成                                         | 产物字节数 + SHA256（exe / zip）  |
++| ☐   | 已知问题已记录                                            | `docs/releases/v<版本>.md` §9 |
++| ☐   | 验收人与日期已记录                                          | 见本清单末尾                     |
+ 
+ 
+-## F. 交付项与门禁真实性核对（R3 / R6，v1.0.2 复盘新增）
++## F. 交付项与门禁真实性核对（R3 / R6，v1.0.2 复盘新增，v1.0.3 起强制执行）
+ 
+ 
+-| 勾选  | 检查项                                        | 证据位置                          |
+-| :---: | ------------------------------------------ | :---------------------------- |
+-| ☐   | 发布说明每条「已交付」都能指到具体文件/函数/配置项/日志               | 逐条证据清单（附在版本卡 §9 或本清单附件）        |
+-| ☐   | 按代码核对而非按计划核对（对照任务卡逐条确认是否真的落地）              | 核对记录：任务名 → 落地位置 / 未落地原因        |
+-| ☐   | 未执行的任务卡已移入「已知问题 / 顺延」并在变更记录说明              | 版本卡 §9.4 + 变更记录                |
+-| ☐   | 新增或修改的门禁步骤已做反向验证（故意违规 → 确认失败）              | 反向验证失败输出（贴日志或本清单附件）           |
+-| ☐   | 存量基线审查已完成且严重及以上必修项清零（R1）                   | `docs/code-review-reports/` 报告 + 修复提交 |
+-| ☐   | 重构类任务的可测量指标已达成（R5，如行数上限）                   | 指标实测值 vs 任务卡阈值                 |
+-| ☐   | 高风险任务按设计分步提交，每步可独立回滚（R7）                   | `git log --oneline` 分步提交记录     |
++| 勾选  | 检查项                                        | 证据位置                                        |
++| :---: | ------------------------------------------ | :------------------------------------------ |
++| ☐   | 发布说明每条「已交付」都能指到具体文件/函数/配置项/证据摘要            | 版本卡 §8 逐条 + `docs/evidence/v<版本>-verification.md` |
++| ☐   | 按代码核对而非按计划核对（对照任务卡逐条确认是否真的落地）              | 核对记录：任务名 → 落地位置 / 未落地原因                    |
++| ☐   | 未执行的任务卡已移入「已知问题 / 顺延」并在变更记录说明              | 版本卡 §9 + 变更记录                              |
++| ☐   | 新增或修改的门禁步骤已做反向验证（故意违规 → 确认失败）              | `logs/reverse-verify-<时间戳>.log` + 摘要表     |
++| ☐   | 存量基线审查已完成且严重及以上必修项清零（R1）                   | `docs/code-review-reports/` 报告 + 修复提交       |
++| ☐   | 重构类任务的可测量指标已达成（R5，如行数上限）                   | 指标实测值 vs 任务卡阈值                             |
++| ☐   | 高风险任务按设计分步提交，每步可独立回滚（R7）                   | `git log --oneline` 分步提交记录                   |
+ 
+ 
+ ---
+ 
+-- 验收人：用户（真机验收）
+-- 验收日期：2026-12-12
+-- 验收产物：`mdpad.exe` v1.0.2，10,348,544 字节（SHA256 `06955584…013D`）
+-- 检查证据：`logs/check-20261212-134115.log`、`cargo test`（3 passed）、`docs/releases/v1.0.2.md` §9.5
+-- v1.0.2 遗留说明：F 组为该版发布后复盘新增，未参与 v1.0.2 验收；当时 §9.2 误记 clippy 门禁已交付，已修正并顺延（见版本卡 §9.4）。F 组自 v1.0.3 起强制执行。
++- 验收人：
++- 验收日期：
++- 验收产物：
++- 检查证据：
++- 备注：
+diff --git a/docs/evidence/v1.0.3-verification.md b/docs/evidence/v1.0.3-verification.md
+new file mode 100644
+index 0000000..5bc9c0a
+--- /dev/null
++++ b/docs/evidence/v1.0.3-verification.md
+@@ -0,0 +1,22 @@
++# v1.0.3 发布证据摘要（结论级）
++
++> 用途：仓库内可复核的最小证据集；原始日志 `logs/` 为本地产物，按 `.gitignore` 不入 Git。
++> 规则：只转录「命令 + cwd + 时间戳 + 关键输出行」，不得补编、不得改写结论；数值须与 `docs/checklists/pre-release-v1.0.3.md` 一致。
++> **转录来源与限制**：本表全部内容转录自 `docs/checklists/pre-release-v1.0.3.md`（2026-12-16 建立时该清单已记录日志文件名与结论）；建立时执行环境内不存在 `logs/` 目录，**原始日志未做二次复核**，退出码当时未留证故记为「未记录」。
++
++| # | 命令（cwd） | 时间戳（由日志文件名推得） | 退出码 | 关键输出行 | 对应门禁 |
++| --- | --- | --- | --- | --- | --- |
++| 1 | `npm run check`（仓库根） | 2026-12-13 12:11:50（`logs/check-20261213-121150.log`） | 未记录（清单记「7/7 通过」） | 7/7 步通过；vitest 6 文件 / 141 用例全过 | A 组 第 1–7 步、B 组前端测试 |
++| 2 | `npm run check`（注入 3 处违规后，反向验证） | 2026-12-13 11:39:55（`logs/reverse-verify-20261213-113955.log`） | 未记录（清单记「4/7」） | 4/7：TS2322 类型错 1 处 FAIL、红线扫描 `%APPDATA%` FAIL、clippy `std::fs::remove_file` FAIL | A 组「门禁非空跑」、F 组反向验证 |
++| 3 | `cargo test`（`src-tauri`） | 2026-12-13 11:39:03（`logs/cargo-test-20261213-113903.log`） | 未记录（清单记「3 passed / 0 failed」） | `test result: ok. 3 passed; 0 failed` | B 组 Rust 单元测试 |
++| 4 | 产物校验（文件属性 + sha256） | 2026-12-13（清单 E 组回填） | 不适用 | exe 10,404,864 字节 / SHA256 `1DC1E2BCE2F662B4004FDF334D745CC2441274D3DEBCCC3A31B2DAFD1A5D4861`；zip 3,392,618 字节 / SHA256 `A0A378CAEB9046D2BF0DA5268349E402B2699C3E778FFF1E92BE4FD6D1063CA5` | E 组「压缩包与校验值」 |
++
++## 不可复现部分（必须如实标注）
++
++- `logs/check-20261213-121150.log`、`logs/reverse-verify-20261213-113955.log`、`logs/cargo-test-20261213-113903.log` 均未入库，仓库内无法比对原文；本表仅为结论转录。
++- 反向验证注入的实际代码与还原后的 `git status` 输出未入库，复现需按 `docs/releases/v1.0.3.md` §4.1 重新执行。
++- 用户真机验收记录（隔离冒烟、快捷键回归）为人工记录，无截图入库，证据为 `docs/checklists/pre-release-v1.0.3.md` C/D 组文字记录。
++
++## 后续版本约定
++
++自 v1.0.4 起，每版发布时同步新建 `docs/evidence/v<版本>-verification.md`，并在版本卡 §8 与发布清单 A/B/F 组证据列引用；原始日志仍留在本地 `logs/`，`.gitignore` 不变。
+diff --git a/docs/inbox.md b/docs/inbox.md
+index 0080684..5c983cd 100644
+--- a/docs/inbox.md
++++ b/docs/inbox.md
+@@ -5,17 +5,18 @@
+ > **铁律1**：AI 不得从本文件直接开任务；用户新想法也必须先进本文件，不允许静默插入已冻结的版本卡或正在开发的任务。
+ > **铁律2**：先明确需求语义和优先级，再进行分流。如不理解需求，必须向用户提问，直至明确；语义未定的需求只能留在 inbox，不得进入 `docs/todo.md`。
+ > **铁律3**：inbox 分流结果只有三种；未处理、或当前版本不做的需求保持原样留在 inbox，不再做额外分类标签。
++> **铁律3 补充**：判定 ③（确定不做 / 顺延）的条目，原文要点随 `docs/todo.md`「四、不做 / 顺延（已裁决）」保留，inbox 中删除该行，避免两处并存；判定 ② 的条目原文保持不动、不加任何标签；语义未定的条目留在 inbox 并向用户提问，不得进入 `docs/todo.md`。
+ 
+ ## 分流规则（Planner 每次规划执行）
+ 
+-以正在规划的 `v1.0.4` 为例，对每条需求只做三种判定：
++以当前规划版本（现为 `v1.0.4`）为例，对每条需求只做三种判定：
+ 
+ 
+ | 判定                 | 操作                                                        | 结果位置                        |
+ | ------------------ | --------------------------------------------------------- | --------------------------- |
+ | ① 当前开发版本就做（v1.0.4） | 写入 `docs/todo.md`「一、下一版候选」；同时把 inbox 原条目标记为 `进行中（v1.0.4）` | `docs/todo.md` + inbox「进行中」 |
+ | ② 当前开发版本不做（v1.0.4） | 不进入 `docs/todo.md`，inbox 原文保持不动                           | 继续留在 inbox「待分流」             |
+-| ③ 确定不做 / 顺延        | 写入 `docs/todo.md`「四、不做 / 顺延（已裁决）」，证据随版本卡 §9               | `docs/todo.md`              |
++| ③ 确定不做 / 顺延        | 写入 `docs/todo.md`「四、不做 / 顺延（已裁决）」，证据随版本卡 §9；同时从本文件「待分流」删除该条目（原文要点已并入 todo） | `docs/todo.md`              |
+ 
+ 
+ **归档（版本收尾三文件同步）**：`v1.0.4` 开发完成后，该版已交付项记入 `docs/archive/todo-v1.0.4.md`（归档命名 `todo-v<版本>.md`），同时从 inbox 删除对应「进行中」条目、从 todo 删除对应候选条目——todo 只记还没 do 的，done 一律不留。
+@@ -31,11 +32,7 @@
+ - 增加查看markdown源码功能，可查看当前打开文件的markdown源码。如实现成本不高，则增加编辑markdown源码，即支持查看mardown源码时可直接编辑。
+ - 增加 “Markdown 语法提示”功能，在右侧栏中（现TOC位置，增加一个标签页，显示常用Markdown语法）`[轻车道]`。
+ - 表格操作快捷功能：现在mdpad选中表格后，左上角显示“复制为excel”，再增加一些常用的表格操作功能按钮，例如增加行、增加列、删除行、删除列等。
+-- 左侧工作区栏，文件/文件夹可拖拽实现移动到其它文件夹。
+ - 双链（或单链？文件中可以链接到同一工作区的其他文件，进一步可以连接到其他文件的具体章节）。
+-- 快捷切换文件命令，类似obsidian的Ctrl+O。按下快捷键后出现输入框，输入后列出当前所有工作区内所有文件名包含输入内容的文件，选中即打开该文件。
+-- 全文搜索（Ctrl+Shift+F)。
+-- 导出pdf。
+ - Ctrl+P打印时，只显示编辑区当前文档的正文内容。
+ 
+ ## 进行中（当前开发版本 v1.0.4）
+diff --git a/docs/performance-baseline.md b/docs/performance-baseline.md
+index 1f9147d..e385165 100644
+--- a/docs/performance-baseline.md
++++ b/docs/performance-baseline.md
+@@ -14,7 +14,7 @@
+ | 4 | 长文档响应     | <1s，几乎无感  |
+ | 5 | exe 体积       | 已记录（见下） |
+ 
+-**注：现上表1-4为用户手工测试回填。**
++**注：上表 1-4 为 v1.0.2 之前的一次粗测值，未记录设备、系统版本、目录规模与重复次数；v1.0.2 与 v1.0.3 两版均未复测（见「回填约定」）。对外引用须标注「未实测估值」，不得作为验收阈值依据。**
+ 
+ ## 1. 冷启动到可交互
+ 
+diff --git a/docs/releases/v1.0.3.md b/docs/releases/v1.0.3.md
+index 7f5ea12..c356843 100644
+--- a/docs/releases/v1.0.3.md
++++ b/docs/releases/v1.0.3.md
+@@ -51,9 +51,9 @@
+ | P-1 | 进程防假死兜底（ErrorBoundary + 关闭二次强退；B-5 窗口 3 秒兜底已在 v1.0.1 落地） | 留池，v1.0.4 候选首位 |
+ | P-4 / P-5 | localStorage try/catch、read_file 5MB 拦截、盘符根目录、大小写重命名（涉跨层/数据安全，偏重） | 留池 |
+ | P-3 / P-6 / P-7 / P-9 / P-10 | 低优细碎池（M-11/M-12 等表格边界余项随池） | 留池，不强塞 |
+-| #3 / #9 / #1 M2 / #5 | 资源管理器定位、F2 重命名、多标签 M2 | 留池（外部独立文件监听已由用户裁决提前纳入 B4） |
++| #3 / #9 / #1 M2 / #5 | 资源管理器打开与拷贝路径（inbox 原条含「拷贝路径」，旧摘要曾漏记）、F2/Del 快捷键（inbox 原条含 del 移入回收站）、多标签 M2 | 留 inbox 待分流；#5 已由用户裁决提前纳入 B4 交付 |
+ | #7 | 跨标签撤销历史恢复 | 高成本谨慎评估，维持不做 |
+-| #2 / #6 | Markdown 语法扩展 + TOC 标签页、表格快捷操作 | 待澄清 |
++| #2 / #6 | Markdown 语法提示标签页（inbox 原条「增加 "Markdown 语法提示"功能，在右侧栏中（现 TOC 位置…）」）、表格操作快捷按钮（inbox 原条「表格操作快捷功能…」） | 留 inbox 待澄清（v1.0.4 规划时向用户提问） |
+ | V2 项 | 真图渲染与粘贴存图、主题、全局快搜、PDF 导出等 | V2 Backlog |
+ 
+ ---
+@@ -96,7 +96,7 @@
+ 
+ ### 4.6 发布门禁
+ 
+-- 版本号四处对齐（package.json / Cargo.toml / tauri.conf.json / README）→ 用户下令构建便携版 → `docs/checklists/pre-release.md` 逐项留证 → 隔离目录冒烟 → 打 Tag。
++- 版本号四处对齐（package.json / Cargo.toml / tauri.conf.json / README）→ 用户下令构建便携版 → `docs/checklists/pre-release-v1.0.3.md` 逐项留证 → 隔离目录冒烟 → 打 Tag。
+ - 发布说明按代码证据逐条核对（workflow §7），未执行项一律记入「已知问题 / 顺延」。
+ 
+ ---
+@@ -131,7 +131,7 @@
+ | 2026-12-13 | B3 独立增量审查（区间 `59479bc^..HEAD`，4 文件）8 项全绿：0 高危、0 中危，81 个单测全过；用户真机实测通过（Excel 互粘 + AI 源码粘贴）。3 条低危建议（`data-href` 边界、空文本 `forcePlain`、单行 `__init__` 取舍）用户裁决全部豁免/记入已知边界，不返工，B3 闭环。 |
+ | 2026-12-13 | B4 验收通过并提交 `9c7cefe`（外部文件监听）+ `dd42c44`（P-2）+ `ef3cd5a`（#4）+ `de574ec`（#8）：①P-2 改为捕获阶段单次注册 keydown、先 `preventDefault` 再按模态 ref 短路，`e.repeat` 直接忽略，退出确认/未保存确认/外部变更提示等弹窗期间 Ctrl+N/O/S 无动作（首轮真机 1.6/1.7 失败原因为提前 return 未阻止默认行为）；②#4 编辑区右键 4 项菜单，无选区时前 3 项置灰，复制走 Markdown 序列化（含 CellSelection），与 B3 构成复制↔粘贴闭环；③#8 通过 `devtools:false`（移除原生「检查」+ 禁 F12）与 `browserAcceleratorKeys:false` 解决，JS 无法裁剪 WebView2 原生菜单，故改动 `tauri.conf.json`（超出原白名单，已向用户说明）；④用户真机反馈「工作区外打开的文件外部变更无任何反应」，经裁决提前纳入 B4：`WatcherState` 增加 `watched_files` + 新命令 `set_watched_files`，工作区外已打开文件按 `NonRecursive` 单独监听，`fs://path-removed` 判定同步覆盖，`fs://tree-changed` 收紧为仅工作区内事件；前端按「已打开标签路径排序去重」稳定 key 在 `bootReady` 后同步，集合未变不重建 watcher。check 7/7 全绿（141 个用例）；未跑 `cargo tauri build`；用户真机复测 1.5 工作区外场景通过。 |
+ | 2026-12-13 | B5 冒烟发现 Ctrl+F 失效，根因为 `browserAcceleratorKeys:false` 连带禁用全部浏览器加速键。用户裁决：①「屏蔽 DevTools」在 Release 判定为伪需求（Cargo 未启用 `devtools` feature，Release 本就不编译 DevTools），`devtools:false` 保留作 dev 环境屏蔽与未来护栏；②**移除 `browserAcceleratorKeys:false`**，完整保留 Ctrl+F 查找 / F5、Ctrl+R 刷新 / Ctrl+P 打印 / Ctrl+± 缩放等默认加速键（查找栏为纯本地 UI，符合零联网铁律；刷新最坏丢一拍未保存输入，接受）；③`main.tsx` contextmenu 兜底保留（#8 右键屏蔽的真正实现）。需重新构建便携版并重算 SHA256、重冒烟快捷键回归项。 |
+-| 2026-12-13 | **v1.0.3 发布收口（Planner 终核通过）**：修补 + 版本对齐提交 `2cc6817` 已推送 origin/main，tag `v1.0.3` → `2cc6817`（annotated，远端已核验）；GitHub Release 已上传 zip 资产。终核实测：exe SHA256 `1DC1E2BC…A5D4861`（10,404,864 字节）与 zip SHA256 `A0A378CA…D1063CA5`（3,392,618 字节）与版本卡/清单记录完全一致；tauri.conf.json diff 确认仅移除 `browserAcceleratorKeys:false` 一行 + 版本号；工作区干净。用户重冒烟通过（含 Ctrl+F 与快捷键全量回归）。清单 E 组「验收人与日期」由 Planner 补勾（末尾原已记录，勾选漏更新）。docs/ 不入 Git，提交②无内容属实，tag 直接打在 `2cc6817` 合规。zip 曾消失后按同一 exe 重打包且哈希一致，无影响。 |
++| 2026-12-13 | **v1.0.3 发布收口（Planner 终核通过）**：修补 + 版本对齐提交 `2cc6817` 已推送 origin/main，tag `v1.0.3` → `2cc6817`（annotated，远端已核验）；GitHub Release 已上传 zip 资产。终核实测：exe SHA256 `1DC1E2BC…A5D4861`（10,404,864 字节）与 zip SHA256 `A0A378CA…D1063CA5`（3,392,618 字节）与版本卡/清单记录完全一致；tauri.conf.json diff 确认仅移除 `browserAcceleratorKeys:false` 一行 + 版本号；工作区干净。用户重冒烟通过（含 Ctrl+F 与快捷键全量回归）。清单 E 组「验收人与日期」由 Planner 补勾（末尾原已记录，勾选漏更新）。docs/ 当时未纳入版本控制（2026-12-16 提交 `da673a3` 起已入库），故当时提交②无内容属实，tag 直接打在 `2cc6817` 合规。zip 曾消失后按同一 exe 重打包且哈希一致，无影响。 |
+ 
+ ---
+ 
+@@ -141,7 +141,7 @@
+ 
+ | 交付项 | commit | 代码证据 |
+ | --- | --- | --- |
+-| B0 质量门禁加固（E-B+E-C） | `ec22b70` | `scripts/check.mjs`（tsc -b / clippy / 红线扫描）、`src-tauri/clippy.toml`（6 项禁令）、`logs/` 反向验证留证 |
++| B0 质量门禁加固（E-B+E-C） | `ec22b70` | `scripts/check.mjs`（tsc -b / clippy / 红线扫描）、`src-tauri/clippy.toml`（6 项禁令）、反向验证结论见 `docs/checklists/pre-release-v1.0.3.md` A 组 / F 组与 `docs/evidence/v1.0.3-verification.md`（日志原件为本地产物，未入库） |
+ | B1 bold+code 互斥修复（P-0-3） | `33b888a` | `TiptapEditor.tsx` `StarterKit.configure({ code: false })` + `Code.extend({ excludes: '' })`；3 条回归单测 |
+ | B2 图片安全占位 + 精简保护锁（P-0-1+P-0-2） | `cf7ec64` + `c7671e4` + `b17f1e3` | `src/extensions/imagePlaceholder.ts`（inline atom 徽章、零 `<img>`）；`markdownGuard.ts` 删除 `detectUnsupportedMarkdown`；M1/M2 往返补丁 + L2 文案 |
+ | B3 智能粘贴原始 Markdown（P-0-0+M-10） | `59479bc` + `9fe1209` | `src/utils/markdownPaste.ts`（保守特征检测）；`TiptapEditor.tsx` 五级 handlePaste 判定 + codeBlock 守卫 + Ctrl+Shift+V；38 条新单测 |
+@@ -151,6 +151,8 @@
+ | B4+ 工作区外已打开文件外部监听（#5 提前带入） | `9c7cefe` | `watcher.rs` `watched_files` + `set_watched_files` 命令、`lib.rs` 注册、`api.ts` 前端同步（随 `dd42c44` 接线） |
+ | 便携构建 + 发布归档（B5） | `2cc6817` | 重建产物（含 Ctrl+F 裁决修正，移除 `browserAcceleratorKeys:false`）：`src-tauri/target/release/mdpad.exe` 10,404,864 字节，SHA256 `1DC1E2BC…A5D4861`；`.dev-data/MDPad-v1.0.3-win64-portable.zip` 3,392,618 字节，SHA256 `A0A378CA…D1063CA5`（zip 内仅单 exe）；证据见 `docs/checklists/pre-release-v1.0.3.md` |
+ 
++> 门禁、反向验证与产物校验的**结论级摘要**已入库：`docs/evidence/v1.0.3-verification.md`（原始日志 `logs/` 为本地产物，未入库，仓库内以摘要为准）。
++
+ ## 9. 已知问题 / 顺延（发布时回填）
+ 
+ ### 9.1 已知边界（本版已交付功能的保守局限，不阻塞发布）
+@@ -169,11 +171,11 @@
+ | P-1 进程防假死兜底 | ErrorBoundary + 关闭二次强退（B-5 窗口 3 秒兜底已在 v1.0.1 落地） | v1.0.4 候选首位 |
+ | P-4 / P-5 | localStorage try/catch、`read_file` 5MB 拦截、盘符根目录、大小写重命名 | 留池 |
+ | P-3 / P-6 / P-7 / P-9 / P-10 | 低优细碎池（M-11/M-12 表格边界余项随池） | 留池 |
+-| #3 / #9 / #1 M2 / #5 | 资源管理器定位、F2 重命名、多标签 M2 增强 | 留池（#5 外部独立文件监听已提前纳入 B4 交付） |
++| #3 / #9 / #1 M2 / #5 | 资源管理器打开与拷贝路径（inbox 原条含「拷贝路径」，旧摘要曾漏记）、F2/Del 快捷键（inbox 原条含 del 移入回收站）、多标签 M2 增强 | 留 inbox 待分流；#5 外部独立文件监听已提前纳入 B4 交付 |
+ | #7 跨标签撤销历史恢复 | 高成本 | 维持不做 |
+-| #2 / #6 | Markdown 语法扩展 + TOC 标签页、表格快捷操作 | 待澄清 |
++| #2 / #6 | Markdown 语法提示标签页（inbox 原条「增加 "Markdown 语法提示"功能，在右侧栏中（现 TOC 位置…）」）、表格操作快捷按钮（inbox 原条「表格操作快捷功能…」） | 留 inbox 待澄清（v1.0.4 规划时向用户提问） |
+ | V2 项 | 真图渲染与粘贴存图、主题、全局快搜、PDF 导出等 | V2 Backlog |
+-| 文档基线同步（发布后补） | `performance-baseline.md`（exe 体积序列 + 顺延标注）、`PRD.md`（v1.0.3 能力补记）、`todo.md`（已交付项标记）、`PLAN.md`（归档标注）已于 2026-12-13 由 Planner 补齐 | 已闭环（docs 本地留档，不入 Git） |
+-| 文档体系重构（发布后维护） | 2026-12-13 将需求池拆为三层：`docs/inbox.md`（用户随手记）→ `docs/todo.md`（活跃候选摘要）→ `docs/archive/todo-v1.0.3.md`（每版交付细节与证据）；v1.0.3 已交付项原样搬入 archive，`todo.md` 压缩至 ≤45 行；`workflow.md` §1 补需求来源链路。用户裁决：`project_rules.md` 铁律保持原状 | 已闭环（不改本版冻结范围，docs 本地留档） |
+-| 分流规则细化（发布后维护） | 2026-12-13 按用户裁决将 `inbox.md` 分流出口收敛为三种：当前版本做 → todo 候选板块 + inbox「进行中」、当前版本不做 → 留 inbox 不动、确定不做 / 顺延 → todo「不做 / 顺延（已裁决）」；`todo.md` 删除「待澄清」板块（#2/#6 留 inbox 待澄清），**保留「留池」**（开发中 AI 记录的 P-3~P-10 等候选不经 inbox）；`workflow.md` §1 同步。曾误将留池项迁入 inbox，经用户指出已还原 | 已闭环（不改本版冻结范围，docs 本地留档） |
+-| todo 纯未做化（发布后维护） | 2026-12-13 按用户裁决「todo 只记还没 do 的」：删除 todo 中全部已交付段落与「已交付」指针板块（信息已在 `docs/archive/todo-v1.0.3.md`，无丢失），保留 E-F 持续约定与 `@tiptap/extension-code` 遗留候选；新增「版本收尾三文件同步」规则（done 记入 archive 后同步删 inbox「进行中」与 todo 候选），落于 `workflow.md` §1 与 `inbox.md` 归档条款 | 已闭环（不改本版冻结范围，docs 本地留档） |
++| 文档基线同步（发布后补） | `performance-baseline.md`（exe 体积序列 + 顺延标注）、`PRD.md`（v1.0.3 能力补记）、`todo.md`（已交付项标记）、`PLAN.md`（归档标注）已于 2026-12-13 由 Planner 补齐 | 已闭环（当时 docs 为本地留档；2026-12-16 起 `docs/` 已纳入 Git，见 `da673a3`） |
++| 文档体系重构（发布后维护） | 2026-12-13 将需求池拆为三层：`docs/inbox.md`（用户随手记）→ `docs/todo.md`（活跃候选摘要）→ `docs/archive/todo-v1.0.3.md`（每版交付细节与证据）；v1.0.3 已交付项原样搬入 archive，`todo.md` 压缩至 ≤45 行；`workflow.md` §1 补需求来源链路。用户裁决：`project_rules.md` 铁律保持原状 | 已闭环（不改本版冻结范围；docs 当时为本地留档，2026-12-16 起已纳入 Git） |
++| 分流规则细化（发布后维护） | 2026-12-13 按用户裁决将 `inbox.md` 分流出口收敛为三种：当前版本做 → todo 候选板块 + inbox「进行中」、当前版本不做 → 留 inbox 不动、确定不做 / 顺延 → todo「不做 / 顺延（已裁决）」；`todo.md` 删除「待澄清」板块（#2/#6 留 inbox 待澄清），**保留「留池」**（开发中 AI 记录的 P-3~P-10 等候选不经 inbox）；`workflow.md` §1 同步。曾误将留池项迁入 inbox，经用户指出已还原 | 已闭环（不改本版冻结范围；docs 当时为本地留档，2026-12-16 起已纳入 Git） |
++| todo 纯未做化（发布后维护） | 2026-12-13 按用户裁决「todo 只记还没 do 的」：删除 todo 中全部已交付段落与「已交付」指针板块（信息已在 `docs/archive/todo-v1.0.3.md`，无丢失），保留 E-F 持续约定与 `@tiptap/extension-code` 遗留候选；新增「版本收尾三文件同步」规则（done 记入 archive 后同步删 inbox「进行中」与 todo 候选），落于 `workflow.md` §1 与 `inbox.md` 归档条款 | 已闭环（不改本版冻结范围；docs 当时为本地留档，2026-12-16 起已纳入 Git） |
+diff --git a/docs/tmp.md b/docs/tmp.md
+deleted file mode 100644
+index 9bd0a89..0000000
+--- a/docs/tmp.md
++++ /dev/null
+@@ -1,28 +0,0 @@
+-# Compress-Archive 打包release
+-
+-```Powershell
+-$releaseDir = "E:\Code\mdpad\src-tauri\target\release"
+-$exe = Get-ChildItem -Path $releaseDir -Filter "*.exe" -File | Sort-Object Length -Descending | Select-Object -First 1
+-if (-not $exe) { Write-Error "未找到 exe，请先确认已执行 cargo tauri build --no-bundle"; return }
+-$zipPath = "E:\Code\mdpad\.dev-data\MDPad-v1.0.2-win64-portable.zip"
+-Compress-Archive -Path $exe.FullName -DestinationPath $zipPath -Force
+-Write-Host "打包完成: $zipPath (内含 $($exe.Name), $([math]::Round($exe.Length/1MB, 2)) MB)" -ForegroundColor Green
+-explorer.exe "/select,$zipPath"
+-```
+-
+-# exe 路径
+-
+- E:\\Code\\mdpad\\src-tauri\\target\\release\\mdpad.exe
+-
+-# 编译打包命令
+-
+-```bash
+-# 未改图标
+-npm run build:portable -- --copy F:\soft\mdpad
+-
+-# 改过 app-icon.svg 后，连图标一起重新生成
+-npm run build:portable -- --with-icon
+-
+-# 可与其它开关组合
+-npm run build:portable -- --with-icon --copy F:\soft\mdpad
+-```
+diff --git a/docs/todo.md b/docs/todo.md
+index 45107af..137d2b7 100644
+--- a/docs/todo.md
++++ b/docs/todo.md
+@@ -3,7 +3,7 @@
+ > **给谁看**：AI Planner 的规划输入；用户是作者 + 裁决者。范围冻结以版本卡 `docs/releases/v<版本>.md` 为准。
+ > **只记未做**：已交付（done）的内容一律不出现在本文件；每版开发完成后记入 `docs/archive/todo-v<版本>.md` 归档，并同步从本文件与 `docs/inbox.md` 删除对应条目。
+ > **需求入口**：用户新想法随手记 `docs/inbox.md`（零格式）；每版规划时 Planner 与用户确认分流——本版做 / 确定不做·延期 → 进本文件，其余留 inbox。本文件不设「待澄清」：语义未定的需求留 inbox 提问澄清后才可进入。
+-> 最后更新：2026-12-13（v1.0.3 已发布，交付归档见 `docs/archive/todo-v1.0.3.md`）；协作规范见 `docs/workflow.md`。
++> 最后更新：2026-12-16（完成 docs 一致性修补，v1.0.4 尚未冻结；v1.0.3 交付归档见 `docs/archive/todo-v1.0.3.md`）；协作规范见 `docs/workflow.md`。
+ > **持续约定（E-F）**：`App.tsx` 不单开高风险纯瘦身大重构；新增功能时新逻辑抽独立 Hook/模块。
+ 
+ ---
+@@ -25,11 +25,11 @@
+ - **P-9** `[轻车道]` 轻量整洁：`C7` 草稿切换快照、`C8` clean 跳过无效写盘 / 多草稿序号区分 / `TabBar` `memo` 稳定。
+ - **P-10** `[轻车道]` UI 细节：`S-1` 右键菜单视口防裁切、`S-2` 设置弹窗关闭 flush、`S-4` 拖拽内部 MIME、`S-8` / `S-9` / `S-12` / `S-13` / `S-14`。
+ 
+-## 三、功能候选
++## 三、功能候选（已废止）
+ 
+-- **#1 多标签页 M2 增强** `[重车道]`：标签拖拽排序、鼠标中键关闭、标签右键菜单（基础横向滚动 M1 已可用）。
+-- **#3 资源管理器定位** `[轻车道]`：工作区文件/文件夹右键菜单增加「在资源管理器中打开」。
+-- **#9 快捷键重命名** `[轻车道]`：左侧工作区选中文件或文件夹后，支持按 `F2` 触发重命名。
++> 2026-12-16 废止（用户裁决 D1-A）：本板块与 `docs/inbox.md`「待分流」重复记账，且不属 inbox 分流规则的三个出口（见 `docs/workflow.md` §1）。
++> #1 多标签 M2、#3 资源管理器打开与拷贝路径、#9 F2/Del 快捷键，一律以 `docs/inbox.md` 原文为唯一来源；v1.0.4 规划时逐条按 ①/②/③ 判定后再落位，不在本文件留存副本。
++> 保留标题只为不打断 `docs/inbox.md` 与 `docs/workflow.md` 对「四、不做 / 顺延」的编号引用。
+ 
+ ## 四、不做 / 顺延（已裁决）
+ 
+@@ -37,4 +37,8 @@
+ - **主动裁剪**：`S-7` 改 `Cargo.toml` `crate-type`/release profile、`S-6` 手写严格 CSP、`M-11` HTML 嵌套表与 `colspan/rowspan`、`M-3` 增量目录树局部重构、`C6` 标签惰性读盘。
+ - **顺延 v1.1+**：`M-18` GBK/UTF-16 转码、`S-10` 全控件键盘 ARIA、`S-3` 运行期刷新字体列表、`S-5` 权限再裁剪、`S-11` 栏宽双数据源统一。
+ - **已驳回方案**：自动保存前「解析→序列化等价性比对」（会导致多数正常文档无法自动保存）。
+-- **V2 Backlog**：见 `docs/PRD.md`「V2 备忘」（含本地图片真图渲染与粘贴自动存盘、深浅主题、全局快搜 `Ctrl+P`、PDF 导出、可选更新）。
++- **V2 Backlog**：见 `docs/PRD.md`「V2 备忘」（含本地图片真图渲染与粘贴自动存盘、深浅主题、全局快搜与全文搜索（快捷键待定，不得占用 `Ctrl+O` 系统文件框与 `Ctrl+P` 打印）、PDF/HTML 导出、可选更新）。
++- **侧边栏文件/文件夹拖拽移动（inbox 原条，2026-12-16 结清）**：已交付 —— `docs/PRD.md` §2 第 2 条声明支持；实现证据 `src/components/FileTree.tsx` L129 `onDragStart` + `src/api.ts` L33 `move_entry`。
++- **#V2-1 全局全文搜索（Ctrl+Shift+F）**：`project_rules.md` 铁律 5 明令「当前版本严禁擅自添加全局全文搜索」，`docs/PRD.md`「V2 备忘」列 V2 范围 → 顺延 V2。
++- **#V2-2 PDF / HTML 导出**：铁律 5 严禁 PDF 导出，`docs/PRD.md`「V2 备忘」列 V2 范围 → 顺延 V2。
++- **#V2-3 类 Obsidian 全局快搜（快捷键待定）**：`Ctrl+O` 已被系统文件框占用（`docs/PRD.md` §2 第 7 条）、`Ctrl+P` 已定为浏览器打印（v1.0.3 B5 裁决）→ 归「V2 备忘」全局快搜，顺延 V2，且不得占用 `Ctrl+O` / `Ctrl+P`。
+diff --git a/docs/workflow.md b/docs/workflow.md
+index a495d49..6ff9770 100644
+--- a/docs/workflow.md
++++ b/docs/workflow.md
+@@ -22,10 +22,12 @@
+ 
+ 所有重车道任务固定走五步，不允许跳步或静默扩范围。
+ 
+-**需求来源链路**：用户新想法先进 `docs/inbox.md`（零格式随手记）→ 每版开发前 Planner 与用户逐条确认，只做三种分流：① 本版就做，写入 `docs/todo.md` 候选板块并将 inbox 条目标记「进行中」；② 本版不做（未裁决死），留在 inbox 不动，下次规划再议；③ 确定不做 / 延期，写入 `docs/todo.md`「不做 / 顺延（已裁决）」。语义未定的需求必须留在 inbox 并向用户澄清，不得进入 todo；开发过程中 AI 按实际情况记录的候选登记在 todo「留池」，不经 inbox；临时需求不允许静默扩范围（见 `docs/archive/v1.0.0-v1.0.1-development-retrospective.md` 问题 12）。
++**需求来源链路**：用户新想法先进 `docs/inbox.md`（零格式随手记）→ 每版开发前 Planner 与用户逐条确认，只做三种分流：① 本版就做，写入 `docs/todo.md` 候选板块并将 inbox 条目标记「进行中」；② 本版不做（未裁决死），留在 inbox 不动，下次规划再议；③ 确定不做 / 延期，写入 `docs/todo.md`「不做 / 顺延（已裁决）」。语义未定的需求必须留在 inbox 并向用户澄清，不得进入 todo；开发过程中 AI 按实际情况记录的候选登记在 todo「留池」，不经 inbox；临时需求不允许静默扩范围（复盘问题 12「临时需求静默扩范围」；原复盘文件未入库，结论保留于此）。
+ 
+ **版本收尾三文件同步**：每版开发完成后，已交付项记入 `docs/archive/todo-v<版本>.md` 归档，同时从 `docs/todo.md` 删除对应候选、从 `docs/inbox.md` 删除对应「进行中」条目。todo 只记还没 do 的，done 一律不留；冻结范围与验收结论仍以版本卡为唯一来源。
+ 
++**需求引用锚点**：版本卡与 todo 引用需求时，一律引用 `docs/inbox.md` 原文首句（inbox 不设 ID），避免编号漂移导致无法定位。
++
+ 1. **任务卡（Planner 生成）**：由规划者（外部架构大脑或 TRAE Planner 会话）写清目标行为、非目标、上下文白名单、量化验收标准、验证方式、禁止事项与完成定义；人类只负责审批拍板，不手写模板。
+ 2. **上下文装载**：Executor 新开会话，只读任务卡指定的规则、文档与白名单文件，不重复装载整段历史。
+ 3. **最小实现**：只做任务卡要求的改动，不夹带无关重构或顺手优化。
+@@ -147,7 +149,7 @@
+ ## 7. 发布说明写法（R6）与发版纪律
+ 
+ - **按代码核对，不按计划核对**：收尾时逐条确认「计划里写了的」是否「真的存在于代码与配置中」。
+-- **每条交付项必须附证据**：指到具体文件、函数、配置项或 `logs/` 日志；指不出证据的条目严禁写入「已交付」。
++- **每条交付项必须附证据**：指到具体文件、函数、配置项，或 `docs/evidence/` 证据摘要（原始 `logs/` 为本地产物，不得作为仓库内唯一凭据）；指不出证据的条目严禁写入「已交付」。
+ - **未执行的任务卡一律记入「已知问题 / 顺延」**，并在版本卡变更记录说明原因（反例：`v1.0.2` 文档曾误将未执行的 `clippy` 门禁写入已交付）。
+ - **门禁可靠性核对**：确认每一步检查确实有效执行（见 §2.1 反向验证），不接受「N/N 通过」的表面结果。
+ - **发版构建**：仅在所有待发功能测试并提交完毕后，统一下令构建 Release 便携版并做最终隔离目录冒烟测试，随后打 Tag 压缩上传（若已配置 `gh` CLI，可由 Agent 一键调用 `gh release create` 自动发布）。
