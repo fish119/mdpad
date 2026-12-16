@@ -1052,8 +1052,15 @@ export default function App() {
   function onEditorReady(inst: Editor) {
     // 编辑器固定以空白挂载，当前标签的内容由 showTabInEditor 统一载入（含不支持语法的降级 / 保护判断）
     const tab = activeTabIdRef.current === null ? undefined : getTab(activeTabIdRef.current)
+    // StrictMode 下会创建两个实例，被丢弃实例的 create 事件异步晚到（见 TiptapEditor 的 onCreate 注释）。
+    // 用它的空文档重扫会把恢复后刚算好的 TOC 覆盖成 []，且程序化载入不产生补偿事务，TOC 会一直空着。
+    // 因此只认 handle 上的活实例：身份不符 或 已销毁时一律忽略。
+    if (inst.isDestroyed) return
+    const live = editorRef.current?.getEditor() ?? null
+    if (live !== null && live !== inst) return
     setEditorReady(true)
-    setTocItems(extractToc(inst))
+    // 统一以 handle 上的活实例重扫，不信任回调参数里的实例
+    rescanTocNow()
     inst.on('update', () => {
       // 每次 update 再扫一次（兜底）
       setTocItems(extractToc(inst))
