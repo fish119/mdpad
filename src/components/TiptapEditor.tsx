@@ -522,7 +522,12 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
    */
   const forcePlainPasteRef = useRef(false)
   const forcePlainTimerRef = useRef<number | null>(null)
-  const [tableBtn, setTableBtn] = useState<{ top: number; left: number } | null>(null)
+  const [tableBtn, setTableBtn] = useState<{
+    top: number
+    left: number
+    canDeleteRow: boolean
+    canDeleteColumn: boolean
+  } | null>(null)
   /** 编辑区右键菜单（#4）：位置 + 打开时选区是否非空（决定剪切/复制/复制源码是否可用） */
   const [editorMenu, setEditorMenu] = useState<{
     x: number
@@ -690,7 +695,7 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
     },
   }))
 
-  /** 光标在表格内时，计算“复制为 Excel”悬浮按钮相对宿主容器的位置。 */
+  /** 光标在表格内时，计算表格悬浮工具条相对宿主容器的位置与删行/删列可用性。 */
   function updateTableButton(ed: Editor) {
     const found = findParentNodeClosestToPos(
       ed.state.selection.$from,
@@ -716,10 +721,24 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
     const h = host.getBoundingClientRect()
     const top = Math.max(0, r.top - h.top - 26)
     const left = r.left - h.left
-    const key = `${top.toFixed(1)},${left.toFixed(1)}`
+    const map = TableMap.get(found.node)
+    const canDeleteRow = map.height > 1
+    const canDeleteColumn = map.width > 1
+    const key = `${top.toFixed(1)},${left.toFixed(1)},${canDeleteRow},${canDeleteColumn}`
     if (lastBtnKeyRef.current === key) return
     lastBtnKeyRef.current = key
-    setTableBtn({ top, left })
+    setTableBtn({ top, left, canDeleteRow, canDeleteColumn })
+  }
+
+  /** 表格悬浮工具条：增删行列，每次操作只产生一个事务，可被一次撤销整体还原。 */
+  function runTableCommand(command: 'add-row' | 'delete-row' | 'add-column' | 'delete-column') {
+    const ed = editor
+    if (!ed || ed.isDestroyed) return
+    const chain = ed.chain().focus()
+    if (command === 'add-row') chain.addRowAfter().run()
+    else if (command === 'delete-row') chain.deleteRow().run()
+    else if (command === 'add-column') chain.addColumnAfter().run()
+    else chain.deleteColumn().run()
   }
 
   /** 悬浮按钮：复制整张表为 Excel。 */
@@ -803,16 +822,40 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
         spellCheck={false}
       />
       {tableBtn ? (
-        <button
-          type="button"
-          onClick={() => void copyTableAsExcel()}
-          onMouseDown={(e) => e.preventDefault()}
-          className="absolute z-10 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] text-slate-500 opacity-70 shadow-sm hover:bg-emerald-50 hover:text-emerald-700 hover:opacity-100"
+        <div
+          className="absolute z-10 flex items-center gap-1"
           style={{ top: tableBtn.top, left: tableBtn.left }}
-          title="复制为 Excel"
         >
-          复制为 Excel
-        </button>
+          {(
+            [
+              ['+行', '在下方插入一行', 'add-row', false],
+              ['-行', '删除当前行', 'delete-row', !tableBtn.canDeleteRow],
+              ['+列', '在右侧插入一列', 'add-column', false],
+              ['-列', '删除当前列', 'delete-column', !tableBtn.canDeleteColumn],
+            ] as const
+          ).map(([label, title, action, disabled]) => (
+            <button
+              key={action}
+              type="button"
+              disabled={disabled}
+              onClick={() => runTableCommand(action)}
+              onMouseDown={(e) => e.preventDefault()}
+              className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] text-slate-500 opacity-70 shadow-sm hover:bg-emerald-50 hover:text-emerald-700 hover:opacity-100 disabled:cursor-default disabled:opacity-30 disabled:hover:bg-white disabled:hover:text-slate-500"
+              title={title}
+            >
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => void copyTableAsExcel()}
+            onMouseDown={(e) => e.preventDefault()}
+            className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] text-slate-500 opacity-70 shadow-sm hover:bg-emerald-50 hover:text-emerald-700 hover:opacity-100"
+            title="复制为 Excel"
+          >
+            复制为 Excel
+          </button>
+        </div>
       ) : null}
       {editorMenu ? (
         <div

@@ -926,3 +926,99 @@ it('表格选区右键「复制 Markdown 源码」输出 | 表格语法而非 TS
   expect(md).not.toContain('\t')
   await t.unmount()
 })
+
+// ==========================================================================
+// B7：表格操作快捷按钮（+行 / -行 / +列 / -列）
+// ==========================================================================
+
+it('B7：光标在表格内显示操作工具条，表格外不显示', async () => {
+  const t = setup()
+  await t.mount('段落\n\n| a | b |\n| --- | --- |\n| 1 | 2 |')
+  const ed = t.handle()!.getEditor()!
+
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+  })
+  expect(() => menuButton('+行')).toThrow()
+
+  let tablePos = -1
+  ed.state.doc.descendants((node, pos) => {
+    if (node.type.name === 'table') tablePos = pos
+  })
+  const table = ed.state.doc.nodeAt(tablePos)!
+  const map = TableMap.get(table)
+  // 表格内容起点 tablePos + 1，cell 内容起点再 +1，段落文本起点再 +1
+  const cellTextPos = tablePos + 1 + map.map[0] + 2
+  await act(async () => {
+    ed.commands.setTextSelection(cellTextPos)
+  })
+
+  for (const label of ['+行', '-行', '+列', '-列', '复制为 Excel']) {
+    expect(menuButton(label)).toBeTruthy()
+  }
+  await t.unmount()
+})
+
+it('B7：增删行列按钮生效，且一次撤销整体还原', async () => {
+  const t = setup()
+  await t.mount('| a | b |\n| --- | --- |\n| 1 | 2 |')
+  const ed = t.handle()!.getEditor()!
+  // StarterKit 的 TrailingNode 会在表格后补一个空段落，这里只比对表格节点本身
+  const before = ed.state.doc.firstChild!.toJSON()
+
+  async function selectCell(row: number, col: number) {
+    const table = ed.state.doc.firstChild!
+    const map = TableMap.get(table)
+    const pos = 1 + map.map[row * map.width + col] + 2
+    await act(async () => {
+      ed.commands.setTextSelection(pos)
+    })
+  }
+  function dims() {
+    const map = TableMap.get(ed.state.doc.firstChild!)
+    return { rows: map.height, cols: map.width }
+  }
+
+  await selectCell(0, 0)
+  await act(async () => {
+    menuButton('+行').click()
+  })
+  expect(dims()).toEqual({ rows: 3, cols: 2 })
+  await act(async () => {
+    ed.commands.undo()
+  })
+  expect(ed.state.doc.firstChild!.toJSON()).toEqual(before)
+
+  await selectCell(1, 0)
+  await act(async () => {
+    menuButton('-行').click()
+  })
+  expect(dims()).toEqual({ rows: 1, cols: 2 })
+  expect(menuButton('-行').disabled).toBe(true)
+  await act(async () => {
+    ed.commands.undo()
+  })
+  expect(ed.state.doc.firstChild!.toJSON()).toEqual(before)
+
+  await selectCell(0, 0)
+  await act(async () => {
+    menuButton('+列').click()
+  })
+  expect(dims()).toEqual({ rows: 2, cols: 3 })
+  await act(async () => {
+    ed.commands.undo()
+  })
+  expect(ed.state.doc.firstChild!.toJSON()).toEqual(before)
+
+  await selectCell(0, 1)
+  await act(async () => {
+    menuButton('-列').click()
+  })
+  expect(dims()).toEqual({ rows: 2, cols: 1 })
+  expect(menuButton('-列').disabled).toBe(true)
+  await act(async () => {
+    ed.commands.undo()
+  })
+  expect(ed.state.doc.firstChild!.toJSON()).toEqual(before)
+  await t.unmount()
+})
