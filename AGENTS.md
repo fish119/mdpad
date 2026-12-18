@@ -1,57 +1,60 @@
-# 马克本 (MDPad) 项目开发铁律
+# MDPad 项目常驻约定
 
-你正在协助开发 Windows 桌面端纯本地 Markdown 编辑器 **马克本 (MDPad)**。任何代码修改必须严格遵守以下铁律：
+你正在协助开发 Windows 桌面端纯本地 Markdown 编辑器 **马克本 (MDPad)**。任何代码修改必须严格遵守以下铁律。
 
-## 1. 便携化与“零 C 盘占用”硬性约束（最高优先级）
+## 项目开发铁律
+
+### 1. 便携化与“零 C 盘占用”硬性约束（最高优先级）
 
 - **绝对禁止**使用 Tauri 默认的 `app_data_dir()`、`app_local_data_dir()`、`app_config_dir()` 或任何指向 `C:\Users\...` / `%APPDATA%` / `%LOCALAPPDATA%` 的路径。
 - **便携数据目录**：运行时数据（`config.json`、WebView2 缓存等）统一存放在可执行文件同级 `data/` 目录下（开发期使用项目内 `.dev-data/`，通过 `std::env::current_exe()` 计算路径）。
 - **WebView2 防写 C 盘**：`tauri.conf.json` 主窗口保持 `"create": false`；Rust `setup` 钩子中手动建窗并**强制调用 `.data_directory(portable_webview_dir)`** 将 `EBWebView` 重定向到 `<exe_dir>/data/webview2`（开发期指向 `.dev-data/webview2`）。
 - **分发形态**：Portable 绿色便携版，仅通过 `cargo tauri build --no-bundle` 构建独立 `.exe`。
 
-## 2. 轻量高效与零联网（最高优先级）
+### 2. 轻量高效与零联网（最高优先级）
 
 - **轻量响应**：禁止在启动主线程或按键热路径执行同步全盘扫描、同步字体解析等阻塞 IO；保持冷启动流畅、编辑零卡顿。
-- **完全本地零联网**：除未来可能扩展的可选更新外，100% 离线运行，断网无任何影响。
+- **完全本地零联网**：100% 离线运行，断网无任何影响。任何联网能力（含更新检查）须经用户明确批准后才可引入。
   - 严禁在 `index.html`、CSS、Rust 或前端依赖中引入 Google Fonts、外部 CDN、远程图片加载、遥测/埋点 SDK；所有依赖必须本地打包。
 
-## 3. 技术栈与安全红线
+### 3. 技术栈与安全红线
 
 - **底座**：Tauri v2 (Rust) + React + TypeScript + Vite + Tailwind CSS。
 - **编辑器**：Tiptap v3 官方套件（`@tiptap/react`、`@tiptap/starter-kit`、`@tiptap/markdown`、`@tiptap/extension-table`、`@tiptap/extension-list`）。**禁止使用**已废弃的 `tiptap-markdown`。
 - **安全删除**：删除用户文件或文件夹**必须通过 Rust `trash` crate** 移入 Windows 回收站，严禁使用 `std::fs::remove_file` / `remove_dir_all` 对用户数据做永久物理删除（含跨盘移动回退路径）。
+- **踩坑备忘**：修改 Rust / Tauri / Tiptap 相关代码前，先读 `tauri-tiptap-pitfalls` skill。
 
-## 4. 架构职责边界
+### 4. 架构职责边界
 
 - **Rust 后端**：便携目录与 `data/config.json`（含原子写盘与 `.bak` 保护）、目录树扫描、文件原子读写、安全移动与回收站删除、`notify` 变更监听、冷启动/单实例参数队列、本机字体枚举。
 - **React 前端**：三栏布局与交互、`useTabs` / `useSavePipeline`、Tiptap 所见即所得与 `markdownGuard` 保护、TOC 提取、Excel 双向剪贴板（`src/utils/tableClipboard.ts`）。
 
-## 5. 产品边界与克制原则（禁止擅自加戏）
+### 5. 产品边界与克制原则（禁止擅自加戏）
 
 - **当前版本严禁擅自添加**：云同步、图床上传、联网真图加载与粘贴自动存图、暗黑模式、自定义无边框标题栏、全局全文搜索、`Ctrl+P` 快搜弹窗、PDF 导出。
 - 若涉及未支持语法的兜底处理，不得破坏用户明确裁决的功能边界。
 
-## 6. 工作流与版本推进规范
+### 6. 工作流与版本推进规范
 
 - **文档基线**：以 `docs/todo.md`、当前版本卡 `docs/releases/v<版本>.md` 及 `docs/workflow.md` 为准（不再沿用 V1 的 `docs/PLAN.md` 阶段步骤）。
 - **分流执行**：按 `docs/workflow.md` §0 先区分【轻车道】与【重车道】——轻车道免任务卡直接实现并检查；重车道严格走任务卡五步循环与分步小提交。
 - **审查与豁免权**：基线审查按需执行（相邻已审小版本可跳过，不强制每版全量重扫）；用户（产品经理）对所有审查结论拥有最终【必改 / 豁免 / 降级】裁决权。
 
-## 7. 审批式收尾规则
+### 7. 审批式收尾规则
 
 - 完成开发或子步后必须暂停提示用户验收，**严禁在用户明确确认前擅自 `git commit` / `git push`**。
-- 当用户回复“通过”“验收”或“提交”时，按当前任务或版本卡执行：更新对应版本卡/任务进度标记 $\rightarrow$ 执行 `git add -A` 与规范化的 `git commit`（如 `feat:` / `fix:` / `chore:`） $\rightarrow$ 推送 `origin`（如有） $\rightarrow$ 提示用户新开干净会话继续下一任务。
+- 当用户回复“通过”“验收”或“提交”时，按当前任务或版本卡执行：更新对应版本卡/任务进度标记 → 先 `git status` 确认将纳入提交的文件均属本任务（有无关文件则先上报）→ 执行 `git add -A` 与规范化的 `git commit`（如 `feat:` / `fix:` / `chore:`）→ 推送 `origin`（如有）→ 提示用户新开干净会话继续下一任务。
 
-## 8. 检查、构建与发布纪律（禁止擅自打包）
+### 8. 检查、构建与发布纪律（禁止擅自打包）
 
 统一质量门禁入口：`npm run check`（= `node scripts/check.mjs`，日志写入 `logs/check-<时间戳>.log`）。
 
 - **日常开发检查**：每次修改后仅运行静态与单测检查，**严禁擅自执行 `cargo tauri build`**。
-  - 统一推荐直接跑 `npm run check`；若单独做 TS 检查，必须使用项目本地 `node_modules/.bin/tsc.cmd -b`（**solution 式 `tsconfig.json` 下禁止只跑无 `-b` 的 `tsc --noEmit` 空跑，且全仓禁止使用 `npx`**）。
+  - 统一推荐直接跑 `npm run check`；若单独做 TS 检查，必须使用项目本地 `node_modules/.bin/tsc.cmd -b`（**solution 式 `tsconfig.json` 下禁止只跑无 `-b` 的 `tsc --noEmit` 空跑，且全仓禁止使用 `npx`**）；不依赖在线 npm 请求。
 - **便携构建**：**仅当用户明确要求**“打包”“编译 exe”或“构建便携版”时，才执行 `cargo tauri build --no-bundle`。
 - **正式发布**：按 `docs/checklists/pre-release.md` 核验后，再依据 `docs/workflow.md` §7 按代码证据编写发布说明、打标签并发布。
 
-## 9. 真机测试归属（禁止自动化 UI 测试）
+### 9. 真机测试归属（禁止自动化 UI 测试）
 
 - 所有真机/界面验收一律由用户手工执行。
-- **严禁**调用 computer-use、browser-use 或任何自动化 UI 操作、截图比对工具进行测试；GUI 行为一律列为「待用户真机验收」。
+- **严禁**使用任何自动化 UI 操作或截图比对工具（如 computer-use、browser-use 类）进行测试；GUI 行为一律列为「待用户真机验收」。
