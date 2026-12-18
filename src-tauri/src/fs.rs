@@ -610,7 +610,10 @@ fn rename_entry_impl(
             return Err(match fs::rename(&temp_path, &old_path) {
                 Ok(_) => format!("重命名失败：{e}"),
                 Err(rollback_error) => {
-                    format!("重命名失败：{e}；回滚失败：{rollback_error}")
+                    format!(
+                        "重命名失败：{e}；回滚失败：{rollback_error}；文件暂存于：{}",
+                        temp_path.display()
+                    )
                 }
             });
         }
