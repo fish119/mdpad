@@ -529,21 +529,95 @@ pub fn create_folder(parent: String, name: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn rename_entry(path: String, new_name: String) -> Result<String, String> {
+pub fn rename_entry(
+    path: String,
+    new_name: String,
+    state: tauri::State<'_, crate::watcher::WatcherState>,
+) -> Result<String, String> {
+    rename_entry_impl(&path, &new_name, &state)
+}
+
+/// 解析重命名后的最终名称：文件未自带扩展名时沿用原文件扩展名；目录不追加 `.md`。
+fn resolve_renamed_name(old_path: &Path, new_name: &str) -> String {
+    if old_path.is_dir() {
+        return new_name.to_string();
+    }
+    if Path::new(new_name).extension().is_some() {
+        return new_name.to_string();
+    }
+    match old_path.extension() {
+        Some(ext) if !ext.is_empty() => format!("{new_name}.{}", ext.to_string_lossy()),
+        _ => new_name.to_string(),
+    }
+}
+
+/// 仅大小写不同的重命名（如 `Note.md` → `note.md`）：Windows 忽略大小写，需走临时名中转。
+fn is_case_only_rename(old_path: &Path, new_path: &Path) -> bool {
+    if old_path == new_path {
+        return false;
+    }
+    old_path.to_string_lossy().to_lowercase() == new_path.to_string_lossy().to_lowercase()
+}
+
+/// 同父目录下的唯一中转名；以 `.` 开头避免目录树暴露，且不以 `.md` 结尾以免被监听当作笔记文件。
+fn unique_rename_temp_path(parent: &Path) -> PathBuf {
+    static RENAME_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let seq = RENAME_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(
+            ".mdpad-rename-{}-{seq}.tmp",
+            std::process::id()
+        ));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+}
+
+fn rename_entry_impl(
+    path: &str,
+    new_name: &str,
+    state: &crate::watcher::WatcherState,
+) -> Result<String, String> {
     let new_name = new_name.trim().to_string();
     validate_name(&new_name)?;
-    let old_path = PathBuf::from(&path);
+    let old_path = PathBuf::from(path);
     let parent = old_path.parent().ok_or("无效路径")?;
-    let new_path = parent.join(&new_name);
+    let resolved_name = resolve_renamed_name(&old_path, &new_name);
+    let new_path = parent.join(&resolved_name);
 
     if new_path == old_path {
         return Ok(new_path.to_string_lossy().to_string());
     }
-    if new_path.exists() {
+    let case_only = is_case_only_rename(&old_path, &new_path);
+    if !case_only && new_path.exists() {
         return Err("目标名称已存在".into());
     }
-    fs::rename(&old_path, &new_path).map_err(|e| e.to_string())?;
-    Ok(new_path.to_string_lossy().to_string())
+
+    let len = fs::metadata(&old_path).map(|m| m.len()).unwrap_or(0);
+    let old_str = old_path.to_string_lossy().into_owned();
+    let new_str = new_path.to_string_lossy().into_owned();
+    crate::watcher::note_self_write(state, &old_str, len);
+    crate::watcher::note_self_write(state, &new_str, len);
+
+    if case_only {
+        let temp_path = unique_rename_temp_path(parent);
+        let temp_str = temp_path.to_string_lossy().into_owned();
+        crate::watcher::note_self_write(state, &temp_str, len);
+        fs::rename(&old_path, &temp_path).map_err(|e| e.to_string())?;
+        if let Err(e) = fs::rename(&temp_path, &new_path) {
+            // 第二段失败：尽力把临时项挪回旧路径，绝不使用物理删除。
+            return Err(match fs::rename(&temp_path, &old_path) {
+                Ok(_) => format!("重命名失败：{e}"),
+                Err(rollback_error) => {
+                    format!("重命名失败：{e}；回滚失败：{rollback_error}")
+                }
+            });
+        }
+    } else {
+        fs::rename(&old_path, &new_path).map_err(|e| e.to_string())?;
+    }
+    Ok(new_str)
 }
 
 #[tauri::command]
@@ -665,8 +739,10 @@ pub fn write_file(
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_READ_FILE_SIZE, normalize_path, path_compare_key, paths_equal, read_file,
+        MAX_READ_FILE_SIZE, is_case_only_rename, normalize_path, path_compare_key, paths_equal,
+        read_file, rename_entry_impl, resolve_renamed_name, unique_rename_temp_path,
     };
+    use crate::watcher::WatcherState;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -759,5 +835,138 @@ mod tests {
             result.expect_err("不存在的文件应返回错误"),
             "文件不存在或无法访问"
         );
+    }
+
+    #[test]
+    fn resolve_renamed_name_keeps_original_extension_for_files() {
+        let file = Path::new(r"E:\Notes\Note.md");
+        assert_eq!(resolve_renamed_name(file, "note"), "note.md");
+        assert_eq!(resolve_renamed_name(file, "note.txt"), "note.txt");
+        assert_eq!(resolve_renamed_name(file, "note.md"), "note.md");
+        assert_eq!(
+            resolve_renamed_name(Path::new(r"E:\Notes\README"), "readme"),
+            "readme"
+        );
+    }
+
+    #[test]
+    fn resolve_renamed_name_does_not_append_md_to_directory() {
+        let dir = unique_temp_dir("resolve-dir");
+        let folder = dir.join("Folder");
+        fs::create_dir(&folder).expect("创建测试目录失败");
+        let result = resolve_renamed_name(&folder, "folder");
+        cleanup_temp_dir(&dir);
+        assert_eq!(result, "folder");
+    }
+
+    #[test]
+    fn case_only_rename_detection() {
+        assert!(is_case_only_rename(
+            Path::new(r"E:\Notes\Note.md"),
+            Path::new(r"E:\Notes\note.md")
+        ));
+        assert!(!is_case_only_rename(
+            Path::new(r"E:\Notes\Note.md"),
+            Path::new(r"E:\Notes\Note.md")
+        ));
+        assert!(!is_case_only_rename(
+            Path::new(r"E:\Notes\Note.md"),
+            Path::new(r"E:\Notes\note.txt")
+        ));
+        assert!(!is_case_only_rename(
+            Path::new(r"E:\Notes\Note.md"),
+            Path::new(r"E:\Notes\Other.md")
+        ));
+    }
+
+    #[test]
+    fn rename_temp_path_is_hidden_unique_and_not_md() {
+        let dir = unique_temp_dir("temp-name");
+        let first = unique_rename_temp_path(&dir);
+        let second = unique_rename_temp_path(&dir);
+        let first_name = first.file_name().expect("临时名应有文件名").to_string_lossy().into_owned();
+        cleanup_temp_dir(&dir);
+        assert_ne!(first, second);
+        assert!(first_name.starts_with(".mdpad-rename-"));
+        assert!(first_name.ends_with(".tmp"));
+        assert!(!first_name.to_lowercase().ends_with(".md"));
+        assert_eq!(first.parent(), Some(dir.as_path()));
+    }
+
+    #[test]
+    fn rename_file_case_only_preserves_content() {
+        let dir = unique_temp_dir("rename-case");
+        let old_path = dir.join("Note.md");
+        fs::write(&old_path, "hello case").expect("写入测试文件失败");
+        let state = WatcherState::new();
+        let result = rename_entry_impl(
+            &old_path.to_string_lossy(),
+            "note.md",
+            &state,
+        );
+        let new_path = result.expect("仅改大小写重命名应成功");
+        assert_eq!(Path::new(&new_path), dir.join("note.md"));
+        assert_eq!(fs::read_to_string(dir.join("note.md")).expect("读取重命名后文件失败"), "hello case");
+        let names: Vec<String> = fs::read_dir(&dir)
+            .expect("读取测试目录失败")
+            .map(|e| e.expect("读取目录项失败").file_name().to_string_lossy().into_owned())
+            .collect();
+        cleanup_temp_dir(&dir);
+        assert!(names.iter().any(|n| n == "note.md"), "目录项应使用新大小写：{names:?}");
+        assert!(
+            !names.iter().any(|n| n.starts_with(".mdpad-rename-")),
+            "不应残留中转文件：{names:?}"
+        );
+    }
+
+    #[test]
+    fn rename_file_without_extension_inherits_original_extension() {
+        let dir = unique_temp_dir("rename-ext");
+        let old_path = dir.join("Note.md");
+        fs::write(&old_path, "keep ext").expect("写入测试文件失败");
+        let state = WatcherState::new();
+        let result = rename_entry_impl(&old_path.to_string_lossy(), "note", &state);
+        let new_path = result.expect("缺扩展名重命名应成功");
+        assert_eq!(Path::new(&new_path), dir.join("note.md"));
+        assert_eq!(fs::read_to_string(dir.join("note.md")).expect("读取重命名后文件失败"), "keep ext");
+        cleanup_temp_dir(&dir);
+    }
+
+    #[test]
+    fn rename_directory_case_only_does_not_append_md() {
+        let dir = unique_temp_dir("rename-dir");
+        let old_folder = dir.join("Folder");
+        fs::create_dir(&old_folder).expect("创建测试目录失败");
+        fs::write(old_folder.join("child.md"), "child").expect("写入子文件失败");
+        let state = WatcherState::new();
+        let result = rename_entry_impl(&old_folder.to_string_lossy(), "folder", &state);
+        let new_folder = result.expect("目录仅改大小写重命名应成功");
+        assert_eq!(Path::new(&new_folder), dir.join("folder"));
+        assert!(dir.join("folder").is_dir());
+        assert_eq!(fs::read_to_string(dir.join("folder").join("child.md")).expect("读取子文件失败"), "child");
+        let names: Vec<String> = fs::read_dir(&dir)
+            .expect("读取测试目录失败")
+            .map(|e| e.expect("读取目录项失败").file_name().to_string_lossy().into_owned())
+            .collect();
+        cleanup_temp_dir(&dir);
+        assert!(names.iter().any(|n| n == "folder"), "目录项应使用新大小写：{names:?}");
+    }
+
+    #[test]
+    fn rename_rejects_existing_target_and_invalid_names() {
+        let dir = unique_temp_dir("rename-exists");
+        let a = dir.join("a.md");
+        let b = dir.join("b.md");
+        fs::write(&a, "A").expect("写入测试文件失败");
+        fs::write(&b, "B").expect("写入测试文件失败");
+        let state = WatcherState::new();
+        let result = rename_entry_impl(&a.to_string_lossy(), "b.md", &state);
+        assert_eq!(result.expect_err("目标已存在应报错"), "目标名称已存在");
+        assert_eq!(fs::read_to_string(&a).expect("读取源文件失败"), "A");
+        assert_eq!(fs::read_to_string(&b).expect("读取目标文件失败"), "B");
+        assert!(rename_entry_impl(&a.to_string_lossy(), "  ", &state).is_err());
+        assert!(rename_entry_impl(&a.to_string_lossy(), "..", &state).is_err());
+        assert!(rename_entry_impl(&a.to_string_lossy(), "a/b", &state).is_err());
+        cleanup_temp_dir(&dir);
     }
 }
