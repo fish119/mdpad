@@ -29,7 +29,7 @@ const listeners: Record<string, (event: { payload: unknown }) => void> = {}
 let saveTarget: string | null = null
 let targetExists = false
 /** 写盘失败开关 + 写盘发生时 destroy 已被调用的次数（用于断言「先落盘再销毁」） */
-const fsState = vi.hoisted(() => ({ failWrite: false, destroyCallsAtWrite: -1 }))
+const fsState = vi.hoisted(() => ({ failWrite: false, destroyCallsAtWrite: -1, writeCalls: 0 }))
 
 vi.mock('./api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api')>()
@@ -45,6 +45,7 @@ vi.mock('./api', async (importOriginal) => {
     writeFile: async (p: string, content: string) => {
       if (fsState.failWrite) throw new Error('disk full')
       fsState.destroyCallsAtWrite = windowApi.destroy.mock.calls.length
+      fsState.writeCalls += 1
       written[p] = content
     },
     takePendingOpenFile: async () => null,
@@ -90,6 +91,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 
 import App from './App'
 import { MarkdownManager } from '@tiptap/markdown'
+import type { Editor } from '@tiptap/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import { setWatchedFiles } from './api'
 import { createFileTab } from './utils/tabs'
@@ -144,6 +146,7 @@ beforeEach(() => {
   windowApi.destroy.mockClear()
   fsState.failWrite = false
   fsState.destroyCallsAtWrite = -1
+  fsState.writeCalls = 0
   localStorage.clear()
   document.body.innerHTML = ''
   host = document.createElement('div')
@@ -875,4 +878,247 @@ it('localStorage 数据损坏：启动不受影响并回落默认栏宽', async 
   expect(asides[0]!.style.width).toBe('256px')
   expect(asides[1]!.style.width).toBe('208px')
   expect(host.textContent).toContain('尚未打开任何文件')
+})
+
+// B3-2：Tiptap 在编辑器 DOM 上挂了 editor 引用，测试经它读取 Markdown / 选区，不新增依赖
+function liveEditor(): Editor {
+  const pm = query<HTMLElement>('.ProseMirror')
+  const ed = (pm as (HTMLElement & { editor?: Editor }) | null)?.editor
+  if (!ed) throw new Error('live editor not found')
+  return ed
+}
+
+async function appendText(text: string) {
+  const pm = query<HTMLElement>('.ProseMirror')!
+  await act(async () => {
+    const target = pm.querySelector('p:last-child') ?? pm.lastElementChild!
+    target.appendChild(document.createTextNode(text))
+    await new Promise<void>((r) => setTimeout(r, 30))
+  })
+}
+
+async function appendTextFake(text: string) {
+  const pm = query<HTMLElement>('.ProseMirror')!
+  await act(async () => {
+    const target = pm.querySelector('p:last-child') ?? pm.lastElementChild!
+    target.appendChild(document.createTextNode(text))
+    await vi.advanceTimersByTimeAsync(30)
+  })
+}
+
+async function clickTab(index: number) {
+  await act(async () => {
+    host.querySelectorAll<HTMLElement>('[role=tab]')[index]!.querySelector('button')!.click()
+  })
+  // 切换本身同步载入内容，只需等 rAF 兜底的滚动恢复落地
+  await act(async () => {
+    await tick()
+    await tick()
+  })
+}
+
+async function clickTabFake(index: number) {
+  await act(async () => {
+    host.querySelectorAll<HTMLElement>('[role=tab]')[index]!.querySelector('button')!.click()
+  })
+  await advanceFake(0)
+  await advanceFake(0)
+}
+
+// B3-2：文件标签与草稿标签往返切换 5 次，正文 / dirty / tab 状态保留；草稿零写盘
+it('文件标签与草稿标签往返切换 5 次：Markdown 正文、dirty 与 tab 状态保留', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    expect(liveEditor().getMarkdown()).toBe('# A\n\nAAA!')
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true }))
+    })
+    await advanceFake(0)
+    await advanceFake(0)
+    expect(activeTitle()).toContain('未命名')
+    await appendTextFake('草稿正文')
+    expect(liveEditor().getMarkdown()).toBe('草稿正文')
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+
+    for (let i = 0; i < 5; i++) {
+      await clickTabFake(0)
+      expect(activeTitle()).toContain('a.md')
+      expect(liveEditor().getMarkdown()).toBe('# A\n\nAAA!')
+      expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+      await clickTabFake(1)
+      expect(activeTitle()).toContain('未命名')
+      expect(liveEditor().getMarkdown()).toBe('草稿正文')
+      expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+    }
+    expect(tabTitles()).toEqual(['a.md', '未命名'])
+    // 切换瞬间尚未写盘（旧文件防抖任务保留、草稿不排队）
+    expect(fsState.writeCalls).toBe(0)
+    expect(Object.keys(written)).toHaveLength(0)
+
+    // 停在草稿上推进计时器：旧文件待保存任务不因切到草稿被吞掉，只写旧文件路径
+    await advanceFake(600)
+    expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+    expect(fsState.writeCalls).toBe(1)
+    expect(Object.keys(written)).toEqual([`${DIR}\\a.md`])
+    await clickTabFake(0)
+    expect(host.querySelector('[title="已保存"]')).not.toBeNull()
+    await clickTabFake(1)
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+// B3-2：两个草稿标签分别输入不同正文，往返切换 5 次各自内容与 dirty 保留，全程零写盘
+it('两个草稿标签往返切换 5 次：各自正文与 dirty 保留且全程零写盘', async () => {
+  await mountApp()
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true }))
+  })
+  await settle()
+  expect(query('.ProseMirror')).not.toBeNull()
+  await appendText('草稿一')
+  expect(liveEditor().getMarkdown()).toBe('草稿一')
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true }))
+  })
+  await settle()
+  await appendText('草稿二')
+  expect(liveEditor().getMarkdown()).toBe('草稿二')
+
+  for (let i = 0; i < 5; i++) {
+    await clickTab(0)
+    expect(liveEditor().getMarkdown()).toBe('草稿一')
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+    await clickTab(1)
+    expect(liveEditor().getMarkdown()).toBe('草稿二')
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+  }
+  expect(tabTitles()).toEqual(['未命名', '未命名'])
+  expect(fsState.writeCalls).toBe(0)
+  expect(Object.keys(written)).toHaveLength(0)
+})
+
+// B3-2：选区（anchor/head）与滚动位置在切走再切回后完整恢复
+it('标签切换恢复选区（anchor/head）与滚动位置', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await openFile(`${DIR}\\b.md`)
+  const scrollEl = query<HTMLElement>('main .overflow-y-auto')!
+  expect(scrollEl).not.toBeNull()
+  // 当前 b.md：设置选区与滚动位置
+  await act(async () => {
+    liveEditor().commands.setTextSelection({ from: 4, to: 6 })
+    scrollEl.scrollTop = 60
+  })
+  expect(liveEditor().state.selection.anchor).toBe(4)
+  expect(liveEditor().state.selection.head).toBe(6)
+
+  // 切到 a.md 并设置另一组选区与滚动位置
+  await clickTab(0)
+  await act(async () => {
+    liveEditor().commands.setTextSelection({ from: 1, to: 2 })
+    scrollEl.scrollTop = 180
+  })
+
+  // 切回 b.md：恢复 b 的选区与滚动位置
+  await clickTab(1)
+  expect(liveEditor().state.selection.anchor).toBe(4)
+  expect(liveEditor().state.selection.head).toBe(6)
+  expect(scrollEl.scrollTop).toBe(60)
+
+  // 再切回 a.md：恢复 a 的选区与滚动位置
+  await clickTab(0)
+  expect(liveEditor().state.selection.anchor).toBe(1)
+  expect(liveEditor().state.selection.head).toBe(2)
+  expect(scrollEl.scrollTop).toBe(180)
+})
+
+// B3-2：普通文件 500ms 防抖内切走并在另一标签立即打字，旧文件写旧路径、新标签写新路径，不串写
+it('普通文件标签防抖内切走并在另一标签打字：旧文件写旧内容，新标签写新内容，不串写', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await openFile(`${DIR}\\b.md`)
+  await clickTab(0)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    expect(liveEditor().getMarkdown()).toBe('# A\n\nAAA!')
+    // 500ms 防抖内切到 b：切换本身不立即写盘，旧文件仍保持未保存
+    await clickTabFake(1)
+    expect(activeTitle()).toContain('b.md')
+    expect(fsState.writeCalls).toBe(0)
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+
+    // 在 b 立即打字：旧文件待保存任务必须先落到旧路径，再给 b 排队
+    await appendTextFake('?')
+    expect(liveEditor().getMarkdown()).toBe('# B\n\nBBB?')
+    await advanceFake(600)
+    expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+    expect(written[`${DIR}\\b.md`]).toBe('# B\n\nBBB?')
+    expect(fsState.writeCalls).toBe(2)
+    expect(written[`${DIR}\\a.md`]).not.toContain('?')
+    expect(written[`${DIR}\\b.md`]).not.toContain('AAA')
+
+    // 旧文件保存完成后 dirty 正确清除，新标签内容保持
+    await clickTabFake(0)
+    expect(liveEditor().getMarkdown()).toBe('# A\n\nAAA!')
+    expect(host.querySelector('[title="已保存"]')).not.toBeNull()
+    await clickTabFake(1)
+    expect(liveEditor().getMarkdown()).toBe('# B\n\nBBB?')
+    expect(host.querySelector('[title="已保存"]')).not.toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+// B3-2：草稿与降级标签切换不产生写盘，内存正文与 dirty 保留
+it('草稿与降级标签切换不产生写盘且内存正文保留', async () => {
+  const originalParse = MarkdownManager.prototype.parse
+  const parse = vi
+    .spyOn(MarkdownManager.prototype, 'parse')
+    .mockImplementation(function (this: MarkdownManager, md: string) {
+      if (typeof md === 'string' && md.includes('降级')) {
+        return {
+          type: 'doc',
+          content: [
+            { type: 'unknownNodeX' },
+            { type: 'paragraph', content: [{ type: 'text', text: '正文' }] },
+          ],
+        }
+      }
+      return originalParse.call(this, md)
+    })
+  try {
+    await mountApp()
+    // 先建草稿并输入正文（降级提示的轻提示会短路全局快捷键，故先建草稿）
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true }))
+    })
+    await settle()
+    await appendText('草稿')
+    expect(liveEditor().getMarkdown()).toBe('草稿')
+
+    await openFile(`${DIR}\\degraded.md`)
+    expect(query('[role=status]')?.textContent).toContain('已暂停自动保存')
+    await appendText('!')
+    expect(liveEditor().getMarkdown()).toBe('正文!')
+
+    for (let i = 0; i < 5; i++) {
+      await clickTab(0)
+      expect(liveEditor().getMarkdown()).toBe('草稿')
+      expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+      await clickTab(1)
+      expect(liveEditor().getMarkdown()).toBe('正文!')
+      expect(query('[role=status]')?.textContent).toContain('已暂停自动保存')
+      expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+    }
+    expect(fsState.writeCalls).toBe(0)
+    expect(Object.keys(written)).toHaveLength(0)
+  } finally {
+    parse.mockRestore()
+  }
 })

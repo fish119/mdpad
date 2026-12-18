@@ -54,6 +54,7 @@ import { readStoredInt, writeStoredValue } from './utils/safeStorage'
 import { useTabs } from './hooks/useTabs'
 import { useSavePipeline } from './hooks/useSavePipeline'
 import { useCloseGuard, countUnsavedTabs } from './hooks/useCloseGuard'
+import { useTabSwitch } from './hooks/useTabSwitch'
 
 // 编辑器依赖最重，拆成独立 chunk；先显示三栏框架，再异步挂载编辑器。
 const TiptapEditor = lazy(() =>
@@ -248,7 +249,6 @@ export default function App() {
   const {
     scheduleSave,
     cancelPendingSave,
-    flushPendingSave,
     saveTab,
     waitForPendingWritesFor,
     suspendAutoSave,
@@ -309,6 +309,18 @@ export default function App() {
   // ---------------- TOC ----------------
   const [tocItems, setTocItems] = useState<TocItem[]>([])
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null)
+
+  // ---------------- 标签切换与快照（收拢在 useTabSwitch） ----------------
+  const { activateTab } = useTabSwitch({
+    activeTabIdRef,
+    getTab,
+    updateTab,
+    setActiveTabId,
+    editorRef,
+    scrollRef,
+    loadedTabIdRef,
+    onActiveTabChange: () => setActiveHeadingId(null),
+  })
 
   // 每次 onChange 都扫 —— 最可靠的信号
   function rescanTocNow() {
@@ -700,31 +712,6 @@ export default function App() {
     void activateTab(tab.id)
   }
 
-  /** 切换标签：先快照当前标签的选区与滚动位置，再切换。返回是否真的切换了 */
-  async function activateTab(id: string | null): Promise<boolean> {
-    if (id === activeTabIdRef.current) return true
-    if (id !== null && !getTab(id)) return false
-    snapshotActiveTab()
-    flushPendingSave()
-    setActiveTabId(id)
-    setActiveHeadingId(null)
-    return true
-  }
-
-  /** 快照当前标签的选区 / 滚动位置（正文已由 onEditorChange 实时写入 contentRef） */
-  function snapshotActiveTab() {
-    const id = activeTabIdRef.current
-    const tab = getTab(id)
-    const handle = editorRef.current
-    if (!tab || !handle) return
-    // 编辑器里若不是该标签的内容（尚未载入），不要用错误的选区覆盖快照
-    if (loadedTabIdRef.current !== id) return
-    updateTab(tab.id, {
-      selection: handle.getSelection(),
-      scrollTop: scrollRef.current?.scrollTop ?? tab.scrollTop,
-    })
-  }
-
   /** 把标签内容载入常驻编辑器，并恢复光标 / 滚动位置。返回是否载入成功 */
   function showTabInEditor(tab: Tab | undefined, options?: { force?: boolean }): boolean {
     const handle = editorRef.current
@@ -866,8 +853,8 @@ export default function App() {
     const tab = createDraftTab()
     contentRef.current.set(tab.id, '')
     commitTabs([...tabsRef.current, tab])
-    setActiveTabId(tab.id)
-    setActiveHeadingId(null)
+    // 走统一切换入口：先快照旧标签选区 / 滚动位置，草稿标签不触发任何写盘
+    void activateTab(tab.id)
   }
 
   // ==========================================================================

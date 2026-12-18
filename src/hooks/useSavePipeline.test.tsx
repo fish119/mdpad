@@ -4,7 +4,7 @@ import type { MutableRefObject } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Tab } from '../types'
-import { createFileTab } from '../utils/tabs'
+import { createDraftTab, createFileTab } from '../utils/tabs'
 
 const api = vi.hoisted(() => ({ writeFile: vi.fn(async (_path: string, _content: string) => {}) }))
 
@@ -206,5 +206,72 @@ describe('useSavePipeline 自动保存暂停', () => {
       await vi.advanceTimersByTimeAsync(1000)
     })
     expect(api.writeFile).not.toHaveBeenCalled()
+  })
+})
+
+describe('useSavePipeline 跨标签防抖保存', () => {
+  it('旧文件标签有 pending timer 时新文件标签 scheduleSave：各写各的路径与内容，不丢不串写', async () => {
+    const deps = await mount()
+    const tabA = tabs[0]
+    const tabB = { ...createFileTab('E:\\docs\\b.md', 'b.md', '# B\n\nBBB'), dirty: true }
+    tabs = [...tabs, tabB]
+    deps.contentRef.current.set(tabA.id, '# A\n\nAAA!')
+    deps.contentRef.current.set(tabB.id, '# B\n\nBBB?')
+
+    act(() => {
+      apiRef.current!.scheduleSave(tabA.id)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    // 旧文件防抖尚未到期时，新标签开始输入并排队
+    act(() => {
+      apiRef.current!.scheduleSave(tabB.id)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600)
+    })
+
+    expect(api.writeFile).toHaveBeenCalledTimes(2)
+    expect(api.writeFile).toHaveBeenNthCalledWith(1, 'E:\\docs\\a.md', '# A\n\nAAA!')
+    expect(api.writeFile).toHaveBeenNthCalledWith(2, 'E:\\docs\\b.md', '# B\n\nBBB?')
+    expect(tabs.find((tab) => tab.id === tabA.id)!.dirty).toBe(false)
+    expect(tabs.find((tab) => tab.id === tabB.id)!.dirty).toBe(false)
+  })
+
+  it('草稿 / 降级标签不排队自动保存，也不吞掉旧文件待保存任务', async () => {
+    const deps = await mount()
+    const file = tabs[0]
+    const draft = { ...createDraftTab(), dirty: true }
+    const degraded = {
+      ...createFileTab('E:\\docs\\d.md', 'd.md', '正文'),
+      dirty: true,
+      unsupportedReason: '有部分内容无法解析',
+    }
+    tabs = [file, draft, degraded]
+    deps.contentRef.current.set(file.id, '# A\n\nAAA!')
+    deps.contentRef.current.set(draft.id, '草稿正文')
+    deps.contentRef.current.set(degraded.id, '降级正文')
+
+    act(() => {
+      apiRef.current!.scheduleSave(file.id)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    // 草稿 / 降级标签即使被误调 scheduleSave，也不能覆盖旧文件已排队的防抖任务
+    act(() => {
+      apiRef.current!.scheduleSave(draft.id)
+      apiRef.current!.scheduleSave(degraded.id)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600)
+    })
+
+    expect(api.writeFile).toHaveBeenCalledTimes(1)
+    expect(api.writeFile).toHaveBeenCalledWith('E:\\docs\\a.md', '# A\n\nAAA!')
+    expect(tabs.find((tab) => tab.id === file.id)!.dirty).toBe(false)
+    expect(tabs.find((tab) => tab.id === draft.id)!.dirty).toBe(true)
+    expect(tabs.find((tab) => tab.id === degraded.id)!.dirty).toBe(true)
   })
 })

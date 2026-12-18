@@ -101,19 +101,29 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
     if (tabId !== undefined && pending.tabId !== tabId) return
     cancelPendingSave()
     const pendingTab = depsRef.current.getTab(pending.tabId)
-    if (pendingTab?.dirty && pendingTab.unsupportedReason === null) void saveTab(pending.tabId)
+    if (pendingTab?.dirty && pendingTab.path !== null && pendingTab.unsupportedReason === null) {
+      void saveTab(pending.tabId)
+    }
   }
 
-  /** 自动保存防抖（500ms）。全局只保留一个待保存任务 */
+  /**
+   * 自动保存防抖（500ms）。全局只保留一个待保存任务：
+   * - 草稿 / 降级标签不排队自动保存，且直接返回，不吞掉别的文件标签已排队的任务；
+   * - 另一个文件标签已有待保存任务时，先把它落盘到自己的路径，再给新标签排队，
+   *   避免单槽 timer 被直接覆盖导致旧文件改动丢失或串写。
+   */
   function scheduleSave(tabId: string) {
     // 关闭确认期间暂停自动保存：否则用户抉择（必然 >500ms）时内容已落盘，
     // 「不保存并退出」失效、确认框变成过期提示
     if (autoSaveSuspended) return
+    const target = depsRef.current.getTab(tabId)
+    if (!target || target.path === null || target.unsupportedReason !== null) return
     const pending = saveTimerRef.current
-    if (pending) {
-      window.clearTimeout(pending.timer)
-      // 极端情况下切到了另一个标签在输入：先把前一个标签落盘
-      if (pending.tabId !== tabId) flushPendingSave(pending.tabId)
+    if (pending && pending.tabId !== tabId) {
+      // 切到了另一个文件标签在输入：先把前一个标签落盘到它自己的路径
+      flushPendingSave(pending.tabId)
+    } else if (pending) {
+      cancelPendingSave()
     }
     const timer = window.setTimeout(() => {
       saveTimerRef.current = null
@@ -122,7 +132,9 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
       if (autoSaveSuspended) return
       const pendingTab = depsRef.current.getTab(tabId)
       // 写盘保护中的标签不自动保存，保持未保存状态由用户裁决
-      if (pendingTab?.dirty && pendingTab.unsupportedReason === null) void saveTab(tabId)
+      if (pendingTab?.dirty && pendingTab.path !== null && pendingTab.unsupportedReason === null) {
+        void saveTab(tabId)
+      }
     }, 500)
     saveTimerRef.current = { tabId, timer }
   }
