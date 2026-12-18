@@ -36,7 +36,7 @@
 
 ### 6. 工作流与版本推进规范
 
-- **文档基线**：以 `docs/todo.md`、当前版本卡 `docs/releases/v<版本>.md` 及 `docs/workflow.md` 为准（不再沿用 V1 的 `docs/PLAN.md` 阶段步骤）。
+- **文档基线**：以 `docs/todo.md`、当前版本卡 `docs/releases/v<版本>.md` 及 `docs/workflow.md` 为准（V1 的 `docs/PLAN.md` 已归档至 `docs/archive/v1.0.2-PLAN.md`，不再沿用其阶段步骤）。
 - **分流执行**：按 `docs/workflow.md` §0 先区分【轻车道】与【重车道】——轻车道免任务卡直接实现并检查；重车道严格走任务卡五步循环与分步小提交。
 - **审查与豁免权**：基线审查按需执行（相邻已审小版本可跳过，不强制每版全量重扫）；用户（产品经理）对所有审查结论拥有最终【必改 / 豁免 / 降级】裁决权。
 
