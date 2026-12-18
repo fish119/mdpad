@@ -133,7 +133,7 @@ function ResizeBar({
   return (
     <div
       onMouseDown={onMouseDown}
-      className="group relative w-1 shrink-0 cursor-col-resize bg-transparent"
+      className="mdp-no-print group relative w-1 shrink-0 cursor-col-resize bg-transparent"
       title="拖动调整宽度"
     >
       <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-slate-200 transition-colors group-hover:bg-sky-400" />
@@ -543,6 +543,14 @@ export default function App() {
         break
       case 'delete':
         await handleDelete(m.path)
+        break
+      case 'copy-path':
+        try {
+          await navigator.clipboard.writeText(m.path)
+          showNotice('已拷贝路径')
+        } catch {
+          showNotice('拷贝路径失败')
+        }
         break
       case 'remove-workspace':
         await handleRemoveWorkspace(m.path)
@@ -1434,14 +1442,17 @@ export default function App() {
 
   return (
     <div
-      className="flex h-screen w-screen overflow-hidden bg-white text-slate-800"
+      className="mdp-app flex h-screen w-screen overflow-hidden bg-white text-slate-800"
       style={{
         '--editor-font-family': editorFontStack,
         '--editor-content-width': `${contentWidthPercent}%`,
       } as CSSProperties}
     >
       {/* ===================== 左侧：目录树 ===================== */}
-      <aside className="flex shrink-0 flex-col bg-slate-50" style={{ width: leftWidth }}>
+      <aside
+        className="mdp-no-print flex shrink-0 flex-col bg-slate-50"
+        style={{ width: leftWidth }}
+      >
         <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2">
           <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
             工作区
@@ -1497,7 +1508,7 @@ export default function App() {
       />
 
       {/* ===================== 中间：编辑画布 ===================== */}
-      <main className="flex min-w-0 flex-1 flex-col bg-stone-50">
+      <main className="mdp-main flex min-w-0 flex-1 flex-col bg-stone-50">
         {tabs.length > 0 ? (
           <TabBar
             tabs={tabs}
@@ -1510,7 +1521,7 @@ export default function App() {
         ) : null}
 
         {/* 极简状态条 */}
-        <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-1.5 text-xs shrink-0">
+        <div className="mdp-no-print flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-1.5 text-xs shrink-0">
           {activeTab ? (
             <>
               <span
@@ -1558,7 +1569,7 @@ export default function App() {
         {activeTab?.unsupportedReason ? (
           <div
             role="status"
-            className="flex shrink-0 items-center gap-3 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs text-amber-800"
+            className="mdp-no-print flex shrink-0 items-center gap-3 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs text-amber-800"
           >
             <span>
               「{activeTab.title}」{activeTab.unsupportedReason}，已暂停自动保存；覆盖保存会改写或丢失相关内容。
@@ -1576,9 +1587,9 @@ export default function App() {
           编辑区滚动容器：白纸容器靠 mx-auto 居中，靠内容自然撑高。
           有标签时渲染常驻的 TiptapEditor（切换标签不重建）；无标签时显示空态。
         */}
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={scrollRef} className="mdp-editor-scroll min-h-0 flex-1 overflow-y-auto">
           <div
-            className="mx-auto w-full bg-white min-h-[calc(100vh-74px)] shadow-sm"
+            className="mdp-editor-paper mx-auto w-full bg-white min-h-[calc(100vh-74px)] shadow-sm"
             style={{ maxWidth: 'var(--editor-content-width)' }}
           >
             {editorMounted && activeTab ? (
@@ -1653,7 +1664,10 @@ export default function App() {
       />
 
       {/* ===================== 右侧：TOC ===================== */}
-      <aside className="flex shrink-0 flex-col bg-white" style={{ width: rightWidth }}>
+      <aside
+        className="mdp-no-print flex shrink-0 flex-col bg-white"
+        style={{ width: rightWidth }}
+      >
         <div className="border-b border-slate-200 px-3 py-2">
           <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
             大纲

@@ -823,7 +823,7 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
       />
       {tableBtn ? (
         <div
-          className="absolute z-10 flex items-center gap-1"
+          className="mdp-no-print absolute z-10 flex items-center gap-1"
           style={{ top: tableBtn.top, left: tableBtn.left }}
         >
           {(

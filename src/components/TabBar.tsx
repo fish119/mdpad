@@ -141,7 +141,7 @@ export const TabBar = memo(function TabBar({
       <div
         role="tablist"
         aria-label="已打开的标签"
-        className="flex h-9 shrink-0 select-none items-stretch overflow-x-auto overflow-y-hidden border-b border-slate-200 bg-slate-100"
+        className="mdp-no-print flex h-9 shrink-0 select-none items-stretch overflow-x-auto overflow-y-hidden border-b border-slate-200 bg-slate-100"
       >
         {tabs.map((tab) => {
           const active = tab.id === activeId

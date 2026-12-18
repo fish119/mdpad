@@ -267,6 +267,60 @@ textarea {
   border: 2px solid transparent;
   background-clip: content-box;
 }
+
+/* -------------------------------------------------------------------------- */
+/*                              打印：仅输出正文                                */
+/* -------------------------------------------------------------------------- */
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  .mdp-app {
+    display: block !important;
+    height: auto !important;
+    width: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  .mdp-no-print,
+  .mdp-app .fixed {
+    display: none !important;
+  }
+  .mdp-main {
+    display: block !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  .mdp-editor-scroll {
+    overflow: visible !important;
+    min-height: 0 !important;
+  }
+  .mdp-editor-paper {
+    max-width: none !important;
+    min-height: 0 !important;
+    box-shadow: none !important;
+  }
+  .mdp-editor,
+  .mdp-editor .ProseMirror {
+    min-height: 0 !important;
+  }
+  .mdp-editor .ProseMirror {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  .mdp-editor .ProseMirror .tableWrapper,
+  .mdp-editor .ProseMirror table,
+  .mdp-editor .ProseMirror pre {
+    overflow: visible !important;
+  }
+  .mdp-editor .ProseMirror pre {
+    white-space: pre-wrap !important;
+  }
+}
 *::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
   background-clip: content-box;

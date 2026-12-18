@@ -12,6 +12,7 @@ function itemsFor(kind: NodeKind): Item[] {
       return [
         { label: '新建笔记', action: 'new-file' },
         { label: '新建文件夹', action: 'new-folder' },
+        { label: '拷贝路径', action: 'copy-path' },
         { label: '移除工作区', action: 'remove-workspace', danger: true },
       ]
     case 'folder':
@@ -19,11 +20,13 @@ function itemsFor(kind: NodeKind): Item[] {
         { label: '新建笔记', action: 'new-file' },
         { label: '新建文件夹', action: 'new-folder' },
         { label: '重命名', action: 'rename' },
+        { label: '拷贝路径', action: 'copy-path' },
         { label: '删除至回收站', action: 'delete', danger: true },
       ]
     case 'file':
       return [
         { label: '重命名', action: 'rename' },
+        { label: '拷贝路径', action: 'copy-path' },
         { label: '删除至回收站', action: 'delete', danger: true },
       ]
   }
