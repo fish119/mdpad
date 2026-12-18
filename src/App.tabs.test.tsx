@@ -30,6 +30,13 @@ let saveTarget: string | null = null
 let targetExists = false
 /** 写盘失败开关 + 写盘发生时 destroy 已被调用的次数（用于断言「先落盘再销毁」） */
 const fsState = vi.hoisted(() => ({ failWrite: false, destroyCallsAtWrite: -1, writeCalls: 0 }))
+const openTabsCalls = vi.hoisted(
+  () =>
+    [] as {
+      tabs: { path: string; title: string; active: boolean }[]
+      activeTabPath: string | null
+    }[],
+)
 
 vi.mock('./api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api')>()
@@ -50,7 +57,12 @@ vi.mock('./api', async (importOriginal) => {
     },
     takePendingOpenFile: async () => null,
     getOpenTabs: async () => restore,
-    setOpenTabs: async () => {},
+    setOpenTabs: async (
+      tabs: { path: string; title: string; active: boolean }[],
+      activeTabPath: string | null,
+    ) => {
+      openTabsCalls.push({ tabs, activeTabPath })
+    },
     setWatchedFiles: vi.fn(async () => {}),
     pathExists: async () => targetExists,
     removeWorkspace: async () => [],
@@ -147,6 +159,7 @@ beforeEach(() => {
   fsState.failWrite = false
   fsState.destroyCallsAtWrite = -1
   fsState.writeCalls = 0
+  openTabsCalls.length = 0
   localStorage.clear()
   document.body.innerHTML = ''
   host = document.createElement('div')
@@ -1190,6 +1203,159 @@ it('后台文件标签防抖任务遇关闭草稿标签放弃后仍自动落盘'
     await advanceFake(600)
     expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
     expect(fsState.writeCalls).toBe(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+// B5：指针拖拽排序（Tauri WebView2 原生文件拖放会拦截 HTML5 DnD，故用 mouse 事件实现）
+it('B5：拖拽标签重排并持久化新顺序', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await openFile(`${DIR}\\b.md`)
+  await openFile(`${DIR}\\c.md`)
+  openTabsCalls.length = 0
+  const rows = [...host.querySelectorAll<HTMLElement>('[role=tab]')]
+  // happy-dom 布局为零尺寸：用 elementFromPoint 桩模拟指针落在 c.md 行上
+  const originalFromPoint = document.elementFromPoint.bind(document)
+  document.elementFromPoint = () => rows[2]
+  await act(async () => {
+    rows[0].dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 10, clientY: 10 }),
+    )
+    window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 400, clientY: 12 }))
+    window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 400, clientY: 12 }))
+  })
+  document.elementFromPoint = originalFromPoint
+  await settle()
+  expect(tabTitles()).toEqual(['b.md', 'c.md', 'a.md'])
+  expect(activeTitle()).toContain('c.md')
+  const last = openTabsCalls.at(-1)!
+  expect(last.tabs.map((t) => t.path)).toEqual([
+    `${DIR}\\b.md`,
+    `${DIR}\\c.md`,
+    `${DIR}\\a.md`,
+  ])
+})
+
+// B5：小于阈值的按下-抬起是普通点击，不触发重排也不吞掉切换
+it('B5：未超阈值的按下抬起仍是普通点击切换', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await openFile(`${DIR}\\b.md`)
+  const rowA = host.querySelectorAll<HTMLElement>('[role=tab]')[0]!
+  await act(async () => {
+    rowA.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 10, clientY: 10 }),
+    )
+    window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 12, clientY: 11 }))
+    window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 12, clientY: 11 }))
+    rowA.querySelector('button')!.click()
+  })
+  await settle()
+  expect(activeTitle()).toContain('a.md')
+  expect(tabTitles()).toEqual(['a.md', 'b.md'])
+})
+
+// B5：中键关闭标签；脏标签仍走关闭确认
+it('B5：中键关闭标签且脏标签保留关闭确认', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await openFile(`${DIR}\\b.md`)
+  const rowA = host.querySelectorAll<HTMLElement>('[role=tab]')[0]!
+  await act(async () => {
+    rowA.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }))
+  })
+  await settle()
+  expect(tabTitles()).toEqual(['b.md'])
+
+  await makeDirty()
+  const rowB = host.querySelector<HTMLElement>('[role=tab]')!
+  await act(async () => {
+    rowB.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }))
+  })
+  await settle()
+  expect(host.textContent).toContain('关闭未保存的标签？')
+  await act(async () => {
+    findButton('取消')!.click()
+  })
+  await settle()
+  expect(tabTitles()).toEqual(['b.md'])
+})
+
+// B5：右键菜单仅「关闭 / 关闭其他」两项且均生效，空标签不渲染标签栏
+it('B5：右键菜单仅两项且关闭/关闭其他生效', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await openFile(`${DIR}\\b.md`)
+  await openFile(`${DIR}\\c.md`)
+  const rows = [...host.querySelectorAll<HTMLElement>('[role=tab]')]
+  await act(async () => {
+    rows[1].dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 40 }),
+    )
+  })
+  expect(query('[role=menu]')).not.toBeNull()
+  expect([...host.querySelectorAll('[role=menuitem]')].map((el) => el.textContent)).toEqual([
+    '关闭',
+    '关闭其他',
+  ])
+  await act(async () => {
+    host.querySelectorAll<HTMLElement>('[role=menuitem]')[1]!.click()
+  })
+  await settle()
+  expect(tabTitles()).toEqual(['b.md'])
+  expect(activeTitle()).toContain('b.md')
+
+  const rowB = host.querySelector<HTMLElement>('[role=tab]')!
+  await act(async () => {
+    rowB.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 40 }),
+    )
+  })
+  await act(async () => {
+    host.querySelectorAll<HTMLElement>('[role=menuitem]')[0]!.click()
+  })
+  await settle()
+  expect(tabTitles()).toEqual([])
+  expect(query('[role=tablist]')).toBeNull()
+})
+
+// B5：关闭其他遇到脏标签仍弹确认，取消不关闭，确认后关闭其他
+it('B5：关闭其他遇到脏标签弹确认，取消保留、确认后关闭', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await openFile(`${DIR}\\b.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    const rowA = () => host.querySelectorAll<HTMLElement>('[role=tab]')[0]!
+    const openMenu = async () => {
+      await act(async () => {
+        rowA().dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 30 }),
+        )
+      })
+      await act(async () => {
+        host.querySelectorAll<HTMLElement>('[role=menuitem]')[1]!.click()
+      })
+      await advanceFake(0)
+    }
+    await openMenu()
+    expect(host.textContent).toContain('关闭未保存的标签？')
+    expect(tabTitles()).toEqual(['a.md', 'b.md'])
+    await act(async () => {
+      findButton('取消')!.click()
+    })
+    await advanceFake(0)
+    expect(tabTitles()).toEqual(['a.md', 'b.md'])
+
+    await openMenu()
+    await act(async () => {
+      findButton('关闭并放弃')!.click()
+    })
+    await advanceFake(0)
+    expect(tabTitles()).toEqual(['a.md'])
   } finally {
     vi.useRealTimers()
   }

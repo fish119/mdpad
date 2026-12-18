@@ -44,6 +44,7 @@ import {
   fileNameOf,
   isSupportedOpenPath,
   isUnder,
+  reorderTabs,
   restoreTabs,
   retargetTabs,
   samePath,
@@ -803,6 +804,17 @@ export default function App() {
     removeTab(id)
   }
 
+  /** 关闭除 keepId 外的所有标签；脏标签沿用 forceCloseTabs 的确认与自动保存暂停语义 */
+  async function handleCloseOthers(keepId: string): Promise<void> {
+    await forceCloseTabs((tab) => tab.id !== keepId)
+  }
+
+  /** 标签拖拽重排：只调整顺序，不触碰 contentRef / activeTabId，持久化由既有 open_tabs 效果完成 */
+  function handleReorderTabs(fromId: string, toId: string) {
+    const next = reorderTabs(tabsRef.current, fromId, toId)
+    if (next !== tabsRef.current) commitTabs(next)
+  }
+
   /** 关闭标签（已通过未保存确认）：取消其待保存任务，关闭后激活右邻 */
   function removeTab(id: string) {
     cancelPendingSave(id)
@@ -1468,6 +1480,8 @@ export default function App() {
             activeId={activeTabId}
             onSelect={(id) => void activateTab(id)}
             onClose={(id) => void handleCloseTab(id)}
+            onReorder={handleReorderTabs}
+            onCloseOthers={(id) => void handleCloseOthers(id)}
           />
         ) : null}
 

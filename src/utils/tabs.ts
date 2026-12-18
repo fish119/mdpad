@@ -127,6 +127,18 @@ function neighborActiveId(after: Tab[], index: number): string | null {
   return after[index]?.id ?? after[index - 1]?.id ?? null
 }
 
+/** 拖拽重排：把 fromId 移到 toId 的位置；未知 id 或相同 id 返回原数组。 */
+export function reorderTabs(tabs: Tab[], fromId: string, toId: string): Tab[] {
+  if (fromId === toId) return tabs
+  const fromIndex = tabs.findIndex((tab) => tab.id === fromId)
+  const toIndex = tabs.findIndex((tab) => tab.id === toId)
+  if (fromIndex < 0 || toIndex < 0) return tabs
+  const next = tabs.slice()
+  const [moved] = next.splice(fromIndex, 1)
+  next.splice(toIndex, 0, moved)
+  return next
+}
+
 /** 文件 / 目录重命名或移动后，同步更新所有落在旧路径（含其子路径）上的标签 */
 export function retargetTabs(tabs: Tab[], from: string, to: string): Tab[] {
   if (from === to) return tabs

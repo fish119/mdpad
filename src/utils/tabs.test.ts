@@ -6,6 +6,7 @@ import {
   createDraftTab,
   createFileTab,
   isUnder,
+  reorderTabs,
   restoreTabs,
   retargetTabs,
   samePath,
@@ -216,5 +217,24 @@ describe('toOpenTabRecords', () => {
       { path: 'E:\\a.md', title: 'a.md', active: false },
       { path: 'E:\\b.md', title: 'b.md', active: true },
     ])
+  })
+})
+
+describe('reorderTabs', () => {
+  const tabs = [fileTab('a'), fileTab('b'), fileTab('c')]
+
+  it('向后拖拽：把 a 移到 c 的位置', () => {
+    expect(reorderTabs(tabs, 'a', 'c').map((t) => t.id)).toEqual(['b', 'c', 'a'])
+  })
+
+  it('向前拖拽：把 c 移到 a 的位置', () => {
+    expect(reorderTabs(tabs, 'c', 'a').map((t) => t.id)).toEqual(['c', 'a', 'b'])
+  })
+
+  it('相邻拖拽与相同 id / 未知 id 边界', () => {
+    expect(reorderTabs(tabs, 'a', 'b').map((t) => t.id)).toEqual(['b', 'a', 'c'])
+    expect(reorderTabs(tabs, 'a', 'a')).toBe(tabs)
+    expect(reorderTabs(tabs, 'a', 'missing')).toBe(tabs)
+    expect(reorderTabs(tabs, 'missing', 'a')).toBe(tabs)
   })
 })
