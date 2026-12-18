@@ -105,13 +105,6 @@ async function settle() {
   }
 }
 
-/** 只冲刷微任务，不推进真实计时器（避免跨过 500ms 自动保存防抖） */
-async function flushMicrotasks() {
-  for (let i = 0; i < 3; i++) {
-    await act(async () => {})
-  }
-}
-
 let host: HTMLElement
 let root: ReturnType<typeof createRoot>
 
@@ -212,6 +205,72 @@ it('点击标签切换：正文随之切换', async () => {
   await settle()
   expect(activeTitle()).toContain('a.md')
   expect(editorText()).toBe('AAAA')
+})
+
+// B3：切换标签 / 打开文件 / 新建草稿均不再弹保存确认（PRD §2 第7条）
+it('文件标签有未保存修改时点击另一标签不弹保存确认', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await openFile(`${DIR}\\b.md`)
+  await act(async () => {
+    host.querySelectorAll<HTMLElement>('[role=tab]')[0]!.querySelector('button')!.click()
+  })
+  await settle()
+  expect(activeTitle()).toContain('a.md')
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+    await act(async () => {
+      host.querySelectorAll<HTMLElement>('[role=tab]')[1]!.querySelector('button')!.click()
+    })
+    await advanceFake(0)
+    expect(host.textContent).not.toContain('保存未保存的更改？')
+    expect(activeTitle()).toContain('b.md')
+    expect(editorText()).toBe('BBBB')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('文件标签有未保存修改时打开另一文件不弹保存确认', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+    await act(async () => {
+      clickRow(`${DIR}\\b.md`)
+    })
+    await advanceFake(0)
+    await advanceFake(0)
+    expect(host.textContent).not.toContain('保存未保存的更改？')
+    expect(tabTitles()).toEqual(['a.md', 'b.md'])
+    expect(activeTitle()).toContain('b.md')
+    expect(editorText()).toBe('BBBB')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('文件标签有未保存修改时 Ctrl+N 新建草稿不弹保存确认', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true }))
+    })
+    await advanceFake(0)
+    expect(host.textContent).not.toContain('保存未保存的更改？')
+    expect(tabTitles()).toHaveLength(2)
+    expect(activeTitle()).toContain('未命名')
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('重启恢复多个标签并定位到上次的当前标签', async () => {
@@ -397,38 +456,40 @@ it('未保存确认弹窗打开时 Ctrl+N/O/S 均不执行', async () => {
 it('标签关闭确认期间暂停自动保存：>500ms 不落盘，取消后 dirty 保持且可再次确认', async () => {
   await mountApp()
   await openFile(`${DIR}\\a.md`)
-  await makeDirty()
-  const closeTab = () =>
-    query<HTMLElement>('[role=tab] button[title="关闭标签"]')!
-  await act(async () => {
-    closeTab().click()
-  })
-  await settle()
-  expect(host.textContent).toContain('关闭未保存的标签？')
-  // 探针：确认暂停已生效（不是只写在参数里）
-  expect(host.textContent).toContain('确认期间已暂停自动保存')
-  // 用户停留在确认框上（超过 500ms 防抖）：期间不得产生任何写盘
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 700))
-  })
-  expect(written[`${DIR}\\a.md`]).toBeUndefined()
-  expect(host.textContent).toContain('关闭未保存的标签？')
-  const cancel = [...host.querySelectorAll('button')].find((b) => b.textContent === '取消')!
-  await act(async () => {
-    cancel.click()
-  })
-  await flushMicrotasks()
-  // 取消：标签保留、不写盘、dirty 保持
-  expect(tabTitles()).toEqual(['a.md'])
-  expect(written[`${DIR}\\a.md`]).toBeUndefined()
-  expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
-  // 取消后再次关闭仍要重新弹确认
-  await act(async () => {
-    closeTab().click()
-  })
-  await settle()
-  expect(host.textContent).toContain('关闭未保存的标签？')
-  expect(written[`${DIR}\\a.md`]).toBeUndefined()
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    const closeTab = () =>
+      query<HTMLElement>('[role=tab] button[title="关闭标签"]')!
+    await act(async () => {
+      closeTab().click()
+    })
+    await advanceFake(0)
+    expect(host.textContent).toContain('关闭未保存的标签？')
+    // 探针：确认暂停已生效（不是只写在参数里）
+    expect(host.textContent).toContain('确认期间已暂停自动保存')
+    // 用户停留在确认框上（超过 500ms 防抖）：期间不得产生任何写盘
+    await advanceFake(700)
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    expect(host.textContent).toContain('关闭未保存的标签？')
+    await act(async () => {
+      findButton('取消')!.click()
+    })
+    await advanceFake(0)
+    // 取消：标签保留、不写盘、dirty 保持
+    expect(tabTitles()).toEqual(['a.md'])
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+    // 取消后再次关闭仍要重新弹确认
+    await act(async () => {
+      closeTab().click()
+    })
+    await advanceFake(0)
+    expect(host.textContent).toContain('关闭未保存的标签？')
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('标签关闭确认选「不保存」：零写盘直接关闭标签', async () => {
@@ -559,33 +620,46 @@ it('有未保存内容时关闭窗口：弹一次确认，取消后内容不变'
 it('关闭确认期间暂停自动保存：>500ms 不落盘，取消后 dirty 保持且可再次确认', async () => {
   await mountApp()
   await openFile(`${DIR}\\a.md`)
-  await makeDirty()
-  await requestWindowClose()
-  expect(host.textContent).toContain('退出前保存更改？')
-  // 窗口关闭路径的探针同样可见（与标签关闭是两个独立入口）
-  expect(host.textContent).toContain('确认期间已暂停自动保存')
-  // 用户停留在确认框上（超过 500ms 防抖）：期间不得产生任何写盘
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 700))
-  })
-  expect(written[`${DIR}\\a.md`]).toBeUndefined()
-  expect(host.textContent).toContain('退出前保存更改？')
-  const cancel = [...host.querySelectorAll('button')].find((b) => b.textContent === '取消')
-  expect(cancel).toBeDefined()
-  await act(async () => {
-    cancel!.click()
-  })
-  // 取消会恢复自动保存并重新排队；只冲刷微任务，避免长 settle 跨过 500ms 防抖
-  await flushMicrotasks()
-  // 取消：不写盘、窗口保留、dirty 保持
-  expect(windowApi.destroy).not.toHaveBeenCalled()
-  expect(written[`${DIR}\\a.md`]).toBeUndefined()
-  expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
-  expect(editorText()).toBe('AAAA!')
-  // 取消后再次关闭仍要重新弹确认（内容仍是未保存状态）
-  await requestWindowClose()
-  expect(host.textContent).toContain('退出前保存更改？')
-  expect(windowApi.destroy).not.toHaveBeenCalled()
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    const handler = windowApi.closeHandlers.at(-1)!
+    const event = { preventDefault: vi.fn() }
+    await act(async () => {
+      handler(event)
+    })
+    await advanceFake(0)
+    expect(event.preventDefault).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toContain('退出前保存更改？')
+    // 窗口关闭路径的探针同样可见（与标签关闭是两个独立入口）
+    expect(host.textContent).toContain('确认期间已暂停自动保存')
+    // 用户停留在确认框上（超过 500ms 防抖）：期间不得产生任何写盘
+    await advanceFake(700)
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    expect(host.textContent).toContain('退出前保存更改？')
+    const cancel = findButton('取消')
+    expect(cancel).toBeDefined()
+    await act(async () => {
+      cancel!.click()
+    })
+    await advanceFake(0)
+    // 取消：不写盘、窗口保留、dirty 保持
+    expect(windowApi.destroy).not.toHaveBeenCalled()
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+    expect(editorText()).toBe('AAAA!')
+    // 取消后再次关闭仍要重新弹确认（内容仍是未保存状态）
+    const event2 = { preventDefault: vi.fn() }
+    await act(async () => {
+      handler(event2)
+    })
+    await advanceFake(0)
+    expect(event2.preventDefault).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toContain('退出前保存更改？')
+    expect(windowApi.destroy).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 // B1-7：用真实关闭事件 + fake timers 证明暂停生效区间覆盖整个确认框生命周期

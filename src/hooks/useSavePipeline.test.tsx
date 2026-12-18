@@ -191,4 +191,20 @@ describe('useSavePipeline 自动保存暂停', () => {
     })
     expect(isAutoSaveSuspended()).toBe(false)
   })
+
+  it('卸载时取消待执行防抖：scheduleSave 后卸载，推进 1000ms 不写盘', async () => {
+    const deps = await mount()
+    const id = tabs[0].id
+    deps.contentRef.current.set(id, '# A\n\nAAA!')
+    act(() => {
+      apiRef.current!.scheduleSave(id)
+    })
+    await act(async () => {
+      root.unmount()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(api.writeFile).not.toHaveBeenCalled()
+  })
 })

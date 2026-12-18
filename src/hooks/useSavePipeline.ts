@@ -76,6 +76,8 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
   // 卸载时兜底复位模块级开关，避免暂停状态泄漏到下一次挂载
   useEffect(() => {
     return () => {
+      // 卸载时必须取消尚未触发的 500ms 防抖 timer，避免组件销毁后仍写盘
+      cancelPendingSave()
       autoSaveSuspended = false
     }
   }, [])

@@ -689,7 +689,6 @@ export default function App() {
       void activateTab(raced.id)
       return
     }
-    if (!(await guardDirtyTab(activeTabIdRef.current))) return
     const again = findTabByPath(path)
     if (again) {
       void activateTab(again.id)
@@ -704,7 +703,6 @@ export default function App() {
   /** 切换标签：先快照当前标签的选区与滚动位置，再切换。返回是否真的切换了 */
   async function activateTab(id: string | null): Promise<boolean> {
     if (id === activeTabIdRef.current) return true
-    if (!(await guardDirtyTab(activeTabIdRef.current))) return false
     if (id !== null && !getTab(id)) return false
     snapshotActiveTab()
     flushPendingSave()
@@ -865,7 +863,6 @@ export default function App() {
 
   /** 新建草稿：新增一个草稿标签（允许同时存在多个草稿） */
   async function handleNewDraft() {
-    if (!(await guardDirtyTab(activeTabIdRef.current))) return
     const tab = createDraftTab()
     contentRef.current.set(tab.id, '')
     commitTabs([...tabsRef.current, tab])
@@ -874,7 +871,7 @@ export default function App() {
   }
 
   // ==========================================================================
-  // 未保存确认（切换 / 关闭 / 打开 / 新建共用）
+  // 未保存确认（关闭标签 / 关闭窗口 / 退出共用；切换与新建不再弹确认）
   // ==========================================================================
   /** 返回 true 表示可以继续目标动作，false 表示用户取消 */
   function guardDirtyTab(
