@@ -221,8 +221,16 @@ fn write_synced(path: &Path, content: &str) -> std::io::Result<()> {
     file.sync_all()
 }
 
+/// 规范化路径：去除首尾空白与末尾多余分隔符；
+/// Windows 盘符根目录（`D:`、`D:\`、`D:/`、`D:\\`）统一保留末尾单个 `\` 为 `D:\`，
+/// 避免落成相对盘符路径 `D:` 或出现双斜杠。
 fn normalize_path(path: &str) -> String {
-    path.trim().trim_end_matches(['/', '\\']).to_string()
+    let trimmed = path.trim().trim_end_matches(['/', '\\']);
+    let bytes = trimmed.as_bytes();
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return format!("{trimmed}\\");
+    }
+    trimmed.to_string()
 }
 
 fn paths_equal(a: &str, b: &str) -> bool {
@@ -610,11 +618,18 @@ pub fn delete_to_trash(path: String) -> Result<(), String> {
 // 文件读取 / 保存
 // ---------------------------------------------------------------------------
 
+/// 单文件读取上限：5MB。恰好 5MB 允许读取，超出 1 字节即拦截。
+const MAX_READ_FILE_SIZE: u64 = 5 * 1024 * 1024;
+
 #[tauri::command]
 pub fn read_file(path: String) -> Result<String, String> {
     let p = Path::new(&path);
     if !p.is_file() {
         return Err("文件不存在或无法访问".into());
+    }
+    let metadata = fs::metadata(p).map_err(|e| format!("文件不存在或无法访问：{e}"))?;
+    if metadata.len() > MAX_READ_FILE_SIZE {
+        return Err("文件过大（>5MB）".into());
     }
     fs::read_to_string(p).map_err(|e| e.to_string())
 }
@@ -649,13 +664,100 @@ pub fn write_file(
 
 #[cfg(test)]
 mod tests {
-    use super::path_compare_key;
-    use std::path::Path;
+    use super::{
+        MAX_READ_FILE_SIZE, normalize_path, path_compare_key, paths_equal, read_file,
+    };
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     #[test]
     fn compare_key_ignores_case_and_respects_path_segments() {
         let source = path_compare_key(Path::new(r"E:\Notes\A"));
         assert!(path_compare_key(Path::new(r"e:\notes\a\B")).starts_with(&source));
         assert!(!path_compare_key(Path::new(r"E:\Notes\AB")).starts_with(&source));
+    }
+
+    #[test]
+    fn normalize_path_keeps_single_trailing_separator_for_drive_roots() {
+        assert_eq!(normalize_path(r"D:\"), r"D:\");
+        assert_eq!(normalize_path("D:/"), r"D:\");
+        assert_eq!(normalize_path(r"D:\\"), r"D:\");
+        assert_eq!(normalize_path("D:"), r"D:\");
+        assert_eq!(normalize_path("  D:/  "), r"D:\");
+        assert!(paths_equal(&normalize_path("d:"), r"D:\"));
+    }
+
+    #[test]
+    fn normalize_path_trims_whitespace_and_trailing_separators() {
+        assert_eq!(normalize_path(r"E:\Notes\"), r"E:\Notes");
+        assert_eq!(normalize_path(r"D:\Notes\"), r"D:\Notes");
+        assert_eq!(normalize_path("  E:\\Notes\\  "), r"E:\Notes");
+        assert_eq!(normalize_path(""), "");
+        assert_eq!(normalize_path("   "), "");
+        assert!(paths_equal(r"E:\Notes", r"e:\notes"));
+    }
+
+    fn unique_temp_dir(tag: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mdpad-fs-test-{}-{}-{tag}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).expect("创建测试临时目录失败");
+        dir
+    }
+
+    // 仅清理本测试自建的临时夹具目录，不涉及任何用户数据。
+    #[allow(clippy::disallowed_methods)]
+    fn cleanup_temp_dir(dir: &Path) {
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn read_file_reads_small_file() {
+        let dir = unique_temp_dir("small");
+        let file = dir.join("note.md");
+        fs::write(&file, "hello").expect("写入测试文件失败");
+        let result = read_file(file.to_string_lossy().to_string());
+        cleanup_temp_dir(&dir);
+        assert_eq!(result.expect("读取小文件应成功"), "hello");
+    }
+
+    #[test]
+    fn read_file_allows_exactly_five_megabytes() {
+        let dir = unique_temp_dir("limit-ok");
+        let file = dir.join("exact-5mb.md");
+        let content = vec![b'a'; MAX_READ_FILE_SIZE as usize];
+        fs::write(&file, &content).expect("写入测试文件失败");
+        let result = read_file(file.to_string_lossy().to_string());
+        cleanup_temp_dir(&dir);
+        let text = result.expect("恰好 5MB 应允许读取");
+        assert_eq!(text.len() as u64, MAX_READ_FILE_SIZE);
+    }
+
+    #[test]
+    fn read_file_rejects_more_than_five_megabytes() {
+        let dir = unique_temp_dir("limit-over");
+        let file = dir.join("over-5mb.md");
+        let content = vec![b'a'; MAX_READ_FILE_SIZE as usize + 1];
+        fs::write(&file, &content).expect("写入测试文件失败");
+        let result = read_file(file.to_string_lossy().to_string());
+        cleanup_temp_dir(&dir);
+        let err = result.expect_err("超出 5MB 1 字节应被拦截");
+        assert!(err.contains("文件过大（>5MB）"), "错误消息应包含明确提示：{err}");
+    }
+
+    #[test]
+    fn read_file_reports_missing_file() {
+        let dir = unique_temp_dir("missing");
+        let file = dir.join("missing.md");
+        let result = read_file(file.to_string_lossy().to_string());
+        cleanup_temp_dir(&dir);
+        assert_eq!(
+            result.expect_err("不存在的文件应返回错误"),
+            "文件不存在或无法访问"
+        );
     }
 }
