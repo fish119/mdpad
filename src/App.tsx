@@ -602,7 +602,7 @@ export default function App() {
     setActiveHeadingId(null)
   }
 
-  async function handleDelete(path: string) {
+  async function handleDelete(path: string, options?: { confirmTrash?: boolean }) {
     const shouldClose = (tab: Tab) => tab.path !== null && isUnder(path, tab.path)
     const dirtyMatched = tabsRef.current.filter((tab) => shouldClose(tab) && tab.dirty)
     if (dirtyMatched.length > 0) {
@@ -612,6 +612,14 @@ export default function App() {
         '删除前确认',
         `${names}${more} 有未保存的修改，删除后将连同文件一起移入回收站，未保存内容无法恢复。`,
         { confirmLabel: '删除', danger: true },
+      )
+      if (choice !== 'confirm') return
+    } else if (options?.confirmTrash) {
+      // 侧边栏 Del 快捷键：无未保存标签时也需一次回收站确认
+      const choice = await openPrompt(
+        '移入回收站？',
+        `确定将「${fileNameOf(path)}」移入 Windows 回收站吗？可在回收站中恢复。`,
+        { confirmLabel: '移入回收站', danger: true },
       )
       if (choice !== 'confirm') return
     }
@@ -658,6 +666,11 @@ export default function App() {
     } catch (e) {
       setError(errMsg(e))
     }
+  }
+
+  /** 侧边栏 F2：复用既有重命名弹窗与确认链路 */
+  function handleSidebarRename(node: { path: string; name: string }) {
+    setDialog({ mode: 'rename', targetPath: node.path, initialName: node.name })
   }
 
   function ensureMd(name: string): string {
@@ -1407,6 +1420,14 @@ export default function App() {
     : null
   const currentFileOutsideWorkspace =
     currentPath !== null && !workspaces.some((ws) => isUnder(ws.path, currentPath))
+  const sidebarShortcutsEnabled =
+    dialog === null &&
+    prompt === null &&
+    externalPrompt === null &&
+    !settingsOpen &&
+    !closeGuard.closePending &&
+    guard === null &&
+    menu === null
   const editorFontStack = editorFontFamily
     ? `"${editorFontFamily.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}", 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif`
     : `'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif`
@@ -1438,10 +1459,13 @@ export default function App() {
           trees={trees}
           expanded={expanded}
           selected={currentPath}
+          shortcutsEnabled={sidebarShortcutsEnabled}
           onToggle={toggleExpand}
           onSelect={(p) => queueOpenFile(p)}
           onMenu={openMenu}
           onMove={handleMove}
+          onRename={handleSidebarRename}
+          onDelete={(p) => void handleDelete(p, { confirmTrash: true })}
         />
         <div className="border-t border-slate-200 px-3 py-2">
           <button

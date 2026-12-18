@@ -37,6 +37,7 @@ const openTabsCalls = vi.hoisted(
       activeTabPath: string | null
     }[],
 )
+const deleteCalls = vi.hoisted(() => [] as string[])
 
 vi.mock('./api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api')>()
@@ -62,6 +63,9 @@ vi.mock('./api', async (importOriginal) => {
       activeTabPath: string | null,
     ) => {
       openTabsCalls.push({ tabs, activeTabPath })
+    },
+    deleteToTrash: async (path: string) => {
+      deleteCalls.push(path)
     },
     setWatchedFiles: vi.fn(async () => {}),
     pathExists: async () => targetExists,
@@ -160,6 +164,7 @@ beforeEach(() => {
   fsState.destroyCallsAtWrite = -1
   fsState.writeCalls = 0
   openTabsCalls.length = 0
+  deleteCalls.length = 0
   localStorage.clear()
   document.body.innerHTML = ''
   host = document.createElement('div')
@@ -1359,4 +1364,111 @@ it('B5：关闭其他遇到脏标签弹确认，取消保留、确认后关闭',
   } finally {
     vi.useRealTimers()
   }
+})
+
+function treeRow(path: string): HTMLElement {
+  const el = [...host.querySelectorAll<HTMLElement>('div[title]')].find(
+    (d) => d.getAttribute('title') === path,
+  )
+  if (!el) throw new Error(`tree row not found: ${path}`)
+  return el
+}
+
+// B6：侧边栏文件行可聚焦，F2 打开重命名弹窗并预填当前名称
+it('B6：侧边栏文件行聚焦后 F2 打开重命名弹窗', async () => {
+  await mountApp()
+  const row = treeRow(`${DIR}\\a.md`)
+  await act(async () => {
+    row.focus()
+  })
+  expect(document.activeElement).toBe(row)
+  await act(async () => {
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }))
+  })
+  expect(host.textContent).toContain('重命名')
+  const input = host.querySelector<HTMLInputElement>('input')!
+  expect(input.value).toBe('a.md')
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  expect(host.textContent).not.toContain('重命名')
+})
+
+// B6：Del 在无脏标签时弹回收站确认，取消不删除、确认后走 delete_to_trash
+it('B6：侧边栏 Del 弹回收站确认，取消不删、确认后移入回收站', async () => {
+  await mountApp()
+  const row = treeRow(`${DIR}\\a.md`)
+  await act(async () => {
+    row.focus()
+  })
+  await act(async () => {
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }))
+  })
+  await settle()
+  expect(host.textContent).toContain('移入回收站？')
+  expect(deleteCalls).toEqual([])
+  await act(async () => {
+    findButton('取消')!.click()
+  })
+  await settle()
+  expect(deleteCalls).toEqual([])
+
+  await act(async () => {
+    row.focus()
+  })
+  await act(async () => {
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }))
+  })
+  await settle()
+  expect(host.textContent).toContain('移入回收站？')
+  await act(async () => {
+    findButton('移入回收站')!.click()
+  })
+  await settle()
+  expect(deleteCalls).toEqual([`${DIR}\\a.md`])
+})
+
+// B6：有脏标签时 Del 沿用既有未保存删除确认，不重复弹回收站确认
+it('B6：脏标签按 Del 走既有未保存删除确认，不重复弹窗', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    const row = treeRow(`${DIR}\\a.md`)
+    await act(async () => {
+      row.focus()
+    })
+    await act(async () => {
+      row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }))
+    })
+    await advanceFake(0)
+    expect(host.textContent).toContain('删除前确认')
+    expect(host.textContent).not.toContain('移入回收站？')
+    await act(async () => {
+      findButton('删除')!.click()
+    })
+    await advanceFake(0)
+    await advanceFake(0)
+    expect(deleteCalls).toEqual([`${DIR}\\a.md`])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+// B6：焦点在编辑器时 F2 / Del 不触发任何文件操作
+it('B6：焦点在编辑器时 F2/Del 不触发文件操作', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  const pm = query<HTMLElement>('.ProseMirror')!
+  await act(async () => {
+    pm.focus()
+    pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }))
+    pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }))
+  })
+  await settle()
+  expect(host.textContent).not.toContain('重命名')
+  expect(host.textContent).not.toContain('移入回收站？')
+  expect(host.textContent).not.toContain('删除前确认')
+  expect(deleteCalls).toEqual([])
 })

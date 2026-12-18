@@ -7,10 +7,14 @@ interface TreeProps {
   trees: Record<string, TreeNode[]>
   expanded: Set<string>
   selected: string | null
+  /** 弹窗/确认框开启时为 false，禁用 F2 / Del 侧边栏快捷键 */
+  shortcutsEnabled: boolean
   onToggle: (path: string) => void
   onSelect: (path: string) => void
   onMenu: (e: MouseEvent, kind: NodeKind, node: { path: string; name: string }) => void
   onMove: (from: string, toDir: string) => void
+  onRename: (node: { path: string; name: string }) => void
+  onDelete: (path: string) => void
 }
 
 function Chevron({ open }: { open: boolean }) {
@@ -67,10 +71,13 @@ export function FileTree({
   trees,
   expanded,
   selected,
+  shortcutsEnabled,
   onToggle,
   onSelect,
   onMenu,
   onMove,
+  onRename,
+  onDelete,
 }: TreeProps) {
   const [dragging, setDragging] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
@@ -98,7 +105,8 @@ export function FileTree({
   }
 
   function rowClass(isSelected: boolean, isDropTarget: boolean, isDragging: boolean) {
-    let cls = 'flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-sm select-none '
+    let cls =
+      'flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-sm select-none outline-none focus:bg-emerald-50 focus:ring-1 focus:ring-emerald-400 '
     if (isDropTarget) cls += 'bg-emerald-200 ring-1 ring-emerald-400 '
     else if (isSelected) cls += 'bg-emerald-100 '
     else cls += 'hover:bg-slate-100 '
@@ -119,7 +127,23 @@ export function FileTree({
           className={rowClass(isSelected, isDropTarget, isDragging)}
           style={{ paddingLeft: depth * 14 + 6 }}
           title={node.path}
-          onClick={() => (node.isDir ? onToggle(node.path) : onSelect(node.path))}
+          tabIndex={0}
+          onClick={(e) => {
+            e.currentTarget.focus()
+            node.isDir ? onToggle(node.path) : onSelect(node.path)
+          }}
+          onKeyDown={(e) => {
+            if (!shortcutsEnabled) return
+            if (e.key === 'F2') {
+              e.preventDefault()
+              e.stopPropagation()
+              onRename({ path: node.path, name: node.name })
+            } else if (e.key === 'Delete') {
+              e.preventDefault()
+              e.stopPropagation()
+              onDelete(node.path)
+            }
+          }}
           onContextMenu={(e) => {
             e.preventDefault()
             e.stopPropagation()
