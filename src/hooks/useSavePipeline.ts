@@ -35,7 +35,6 @@ export function isAutoSaveSuspended(): boolean {
 export interface SavePipelineApi {
   scheduleSave: (tabId: string) => void
   cancelPendingSave: (tabId?: string) => void
-  flushPendingSave: (tabId?: string) => void
   saveTab: (tabId: string, options?: SaveTabOptions) => Promise<boolean>
   /** 等待 rootPath（含子路径）下的在飞写盘全部结束（删除 / 重命名 / 移动前调用） */
   waitForPendingWritesFor: (rootPath: string) => Promise<void>
@@ -45,6 +44,8 @@ export interface SavePipelineApi {
   suspendAutoSave: () => void
   /** 恢复自动保存：后续编辑重新排队；暂停期间被取消的待保存不会自动补写 */
   resumeAutoSave: () => void
+  /** 恢复关闭确认取消/放弃前被暂停取消的原 pending 普通文件标签任务（草稿/降级跳过） */
+  restoreSuspendedPendingSave: () => void
 }
 
 /**
@@ -60,11 +61,16 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
 
   /** 唯一的待保存任务（500ms 防抖）。全局单 timer：同一时刻只有一个标签在编辑 */
   const saveTimerRef = useRef<{ tabId: string; timer: number } | null>(null)
+  /** 关闭确认暂停时记录被取消的 pending tabId，供取消/放弃后恢复自动保存 */
+  const suspendedPendingTabRef = useRef<string | null>(null)
   /** pathKey(path) -> 写入序号：跟踪每个路径在飞写盘，供删除 / 重命名 / 移动前等待 */
   const inFlightRef = useRef(new Map<string, { seq: number; path: string }>())
   const writeSeqRef = useRef(0)
 
   function suspendAutoSave() {
+    if (!autoSaveSuspended) {
+      suspendedPendingTabRef.current = saveTimerRef.current?.tabId ?? null
+    }
     autoSaveSuspended = true
     cancelPendingSave()
   }
@@ -73,11 +79,21 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
     autoSaveSuspended = false
   }
 
+  function restoreSuspendedPendingSave() {
+    const tabId = suspendedPendingTabRef.current
+    suspendedPendingTabRef.current = null
+    if (tabId === null) return
+    const tab = depsRef.current.getTab(tabId)
+    if (!tab || !tab.dirty || tab.path === null || tab.unsupportedReason !== null) return
+    scheduleSave(tabId)
+  }
+
   // 卸载时兜底复位模块级开关，避免暂停状态泄漏到下一次挂载
   useEffect(() => {
     return () => {
       // 卸载时必须取消尚未触发的 500ms 防抖 timer，避免组件销毁后仍写盘
       cancelPendingSave()
+      suspendedPendingTabRef.current = null
       autoSaveSuspended = false
     }
   }, [])
@@ -196,11 +212,11 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
   return {
     scheduleSave,
     cancelPendingSave,
-    flushPendingSave,
     saveTab,
     waitForPendingWritesFor,
     invalidatePendingWritesFor,
     suspendAutoSave,
     resumeAutoSave,
+    restoreSuspendedPendingSave,
   }
 }

@@ -160,6 +160,7 @@ afterEach(async () => {
   await act(async () => {
     root.unmount()
   })
+  vi.useRealTimers()
 })
 
 async function mountApp() {
@@ -1120,5 +1121,76 @@ it('草稿与降级标签切换不产生写盘且内存正文保留', async () =
     expect(Object.keys(written)).toHaveLength(0)
   } finally {
     parse.mockRestore()
+  }
+})
+
+// B3 审查中-1：关闭确认 suspend 取消的后台文件 pending 任务，取消确认后必须恢复自动落盘
+it('后台文件标签防抖任务遇窗口关闭确认取消后仍自动落盘', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    expect(liveEditor().getMarkdown()).toBe('# A\n\nAAA!')
+    // 切到新建草稿：A 的 500ms 防抖任务仍保留在后台
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true }))
+    })
+    await advanceFake(0)
+    await appendTextFake('草稿正文')
+    expect(activeTitle()).toContain('未命名')
+    expect(fsState.writeCalls).toBe(0)
+
+    // 关闭窗口确认会 suspend 并取消 A 的 pending 任务；取消后应恢复 A 的自动保存
+    const handler = windowApi.closeHandlers.at(-1)!
+    await act(async () => {
+      handler({ preventDefault: vi.fn() })
+    })
+    await advanceFake(0)
+    expect(host.textContent).toContain('退出前保存更改？')
+    await act(async () => {
+      findButton('取消')!.click()
+    })
+    await advanceFake(0)
+    expect(windowApi.destroy).not.toHaveBeenCalled()
+
+    await advanceFake(600)
+    expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+    expect(fsState.writeCalls).toBe(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+// B3 审查中-1：关闭草稿标签并放弃时，后台文件 pending 任务同样应恢复自动落盘
+it('后台文件标签防抖任务遇关闭草稿标签放弃后仍自动落盘', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true }))
+    })
+    await advanceFake(0)
+    await appendTextFake('草稿正文')
+    const draftClose = host.querySelectorAll<HTMLElement>('[role=tab]')[1]!
+      .querySelector<HTMLElement>('button[title="关闭标签"]')!
+    await act(async () => {
+      draftClose.click()
+    })
+    await advanceFake(0)
+    expect(host.textContent).toContain('关闭未保存的标签？')
+    await act(async () => {
+      findButton('不保存')!.click()
+    })
+    await advanceFake(0)
+    expect(tabTitles()).toEqual(['a.md'])
+
+    await advanceFake(600)
+    expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+    expect(fsState.writeCalls).toBe(1)
+  } finally {
+    vi.useRealTimers()
   }
 })

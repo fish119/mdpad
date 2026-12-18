@@ -253,6 +253,7 @@ export default function App() {
     waitForPendingWritesFor,
     suspendAutoSave,
     resumeAutoSave,
+    restoreSuspendedPendingSave,
   } = savePipeline
 
   // ---------------- 关闭拦截 / 二次强退（窗口关闭事件收拢在 useCloseGuard） ----------------
@@ -1170,6 +1171,7 @@ export default function App() {
    */
   function settleAutoSave(allowed: boolean): boolean {
     resumeAutoSave()
+    restoreSuspendedPendingSave()
     if (!allowed) {
       const active = getTab(activeTabIdRef.current)
       if (active && active.dirty && active.path !== null && active.unsupportedReason === null) {

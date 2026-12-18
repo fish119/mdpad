@@ -274,4 +274,34 @@ describe('useSavePipeline 跨标签防抖保存', () => {
     expect(tabs.find((tab) => tab.id === draft.id)!.dirty).toBe(true)
     expect(tabs.find((tab) => tab.id === degraded.id)!.dirty).toBe(true)
   })
+
+  it('暂停取消的 pending 普通文件任务在恢复后可按原 tabId 重排落盘', async () => {
+    const deps = await mount()
+    const file = tabs[0]
+    deps.contentRef.current.set(file.id, '# A\n\nAAA!')
+    act(() => {
+      apiRef.current!.scheduleSave(file.id)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    act(() => {
+      apiRef.current!.suspendAutoSave()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(api.writeFile).not.toHaveBeenCalled()
+
+    act(() => {
+      apiRef.current!.resumeAutoSave()
+      apiRef.current!.restoreSuspendedPendingSave()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600)
+    })
+    expect(api.writeFile).toHaveBeenCalledTimes(1)
+    expect(api.writeFile).toHaveBeenCalledWith('E:\\docs\\a.md', '# A\n\nAAA!')
+    expect(tabs.find((tab) => tab.id === file.id)!.dirty).toBe(false)
+  })
 })

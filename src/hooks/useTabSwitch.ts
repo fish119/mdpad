@@ -18,8 +18,6 @@ export interface TabSwitchDeps {
 export interface TabSwitchApi {
   /** 切换标签：先快照当前标签的选区与滚动位置，再切换。返回是否真的切换了 */
   activateTab: (id: string | null) => Promise<boolean>
-  /** 快照当前标签的选区 / 滚动位置（正文已由 onEditorChange 实时写入 contentRef） */
-  snapshotActiveTab: () => void
 }
 
 /**
@@ -61,5 +59,5 @@ export function useTabSwitch(deps: TabSwitchDeps): TabSwitchApi {
     return true
   }
 
-  return { activateTab, snapshotActiveTab }
+  return { activateTab }
 }

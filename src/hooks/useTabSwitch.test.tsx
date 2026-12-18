@@ -133,4 +133,16 @@ describe('useTabSwitch 标签切换与快照', () => {
     expect(updates).toEqual([])
     expect(activeTabIdRef.current).toBe(tabs[1].id)
   })
+
+  it('scrollRef 为空时回退使用 tab.scrollTop', async () => {
+    const tabA = tabs[0]
+    tabs[0] = { ...tabA, scrollTop: 77 }
+    scrollRef.current = null
+    await act(async () => {
+      await apiRef.current!.activateTab(tabs[1].id)
+    })
+    expect(updates).toEqual([
+      { id: tabA.id, patch: { selection: { anchor: 2, head: 4 }, scrollTop: 77 } },
+    ])
+  })
 })
