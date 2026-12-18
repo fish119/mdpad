@@ -69,8 +69,8 @@
 | 勾选 | 检查项 | 证据位置 |
 | :---: | --- | --- |
 | ☑ | 版本号一致（package.json / Cargo.toml / tauri.conf.json） | 六处均为 `1.0.4`：`package.json` L4、`src-tauri/Cargo.toml` L3、`src-tauri/tauri.conf.json` L4、`README.md` L21（zip 名）、`src-tauri/Cargo.lock` L2032、`package-lock.json` L3/L9 |
-| ☑ | 发布说明完整 | 版本卡 §8 / §9 已回填；最终提交号 / Tag 待发布后补记 |
-| ☐ | 标签指向正确提交 | 未打 `v1.0.4` Tag（待用户明确回复「验收 / 提交 / 发布」后执行） |
+| ☑ | 发布说明完整 | 版本卡 §8 / §9 已回填；发布提交 `db0a53a`（tag `v1.0.4`） |
+| ☑ | 标签指向正确提交 | `v1.0.4`（annotated，tag object `97810eb`）→ `db0a53a`；`git ls-remote origin refs/tags/v1.0.4` 与 `git log v1.0.4` 复核 |
 | ☑ | 压缩包与校验值已生成 | exe：10,362,880 字节 / SHA256 `07FBDE50EFBBD106F3F61E233F503C6313EC019CB65B024EDC50C44ED31805C2`；zip：`.dev-data/MDPad-v1.0.4-win64-portable.zip` 3,387,628 字节 / SHA256 `A6F6C6FE22414C57144E904566B392BAF1F46B964D0BAAF161C5440521A43FBE`（内含 `mdpad.exe` 单文件） |
 | ☑ | 已知问题已记录 | `docs/releases/v1.0.4.md` §9.1：B8 ③ 未纳入、侧边栏 HTML5 DnD 边界、性能基线已回填、D 组隔离冒烟已通过（`E:\test`）、zip / Tag 未执行、B2/B3 审查低风险项 |
 | ☑ | 验收人与日期已记录 | 用户（C/D 组真机验收），2026-12-18 |
@@ -92,5 +92,6 @@
 - 验收人：用户（C 组开发环境验收、D 组便携隔离冒烟均于 2026-12-18 通过）
 - 验收日期：2026-12-18
 - 验收产物：`src-tauri/target/release/mdpad.exe` 10,362,880 字节（SHA256 `07FBDE50EFBBD106F3F61E233F503C6313EC019CB65B024EDC50C44ED31805C2`）；`.dev-data/MDPad-v1.0.4-win64-portable.zip` 3,387,628 字节（SHA256 `A6F6C6FE22414C57144E904566B392BAF1F46B964D0BAAF161C5440521A43FBE`，内含 `mdpad.exe`）
+- 发布提交：`db0a53a`（`main` 已推送 `origin/main`；annotated tag `v1.0.4` 已推送，tag object `97810eb`）
 - 检查证据：`logs/check-20261218-230821.log`、`logs/check-20261218-231155.log`、`logs/cargo-test-20261218-230825.log`、`logs/reverse-verify-20261218-230859.log`；结论级摘要 `docs/evidence/v1.0.4-verification.md`
-- 备注：用户手动构建 exe、完成 C/D 组验收并回填性能基线；便携 zip 已生成；未提交、未推送、未打 Tag。
+- 备注：已提交、推送并打 `v1.0.4` Tag；GitHub Release 待用户手工创建。
