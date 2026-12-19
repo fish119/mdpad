@@ -1472,3 +1472,71 @@ it('B6：焦点在编辑器时 F2/Del 不触发文件操作', async () => {
   expect(host.textContent).not.toContain('删除前确认')
   expect(deleteCalls).toEqual([])
 })
+
+// T2：Ctrl+O 原行为不变（系统文件对话框），Ctrl+Shift+O 只开快捷打开弹窗
+it('T2：Ctrl+O 仍调用系统文件对话框，Ctrl+Shift+O 只开快捷打开弹窗', async () => {
+  await mountApp()
+  vi.mocked(open).mockClear()
+
+  const ctrlO = new KeyboardEvent('keydown', { key: 'o', ctrlKey: true, cancelable: true })
+  await act(async () => {
+    window.dispatchEvent(ctrlO)
+  })
+  await settle()
+  expect(ctrlO.defaultPrevented).toBe(true)
+  expect(vi.mocked(open)).toHaveBeenCalledTimes(1)
+  expect(host.querySelector('[role=dialog][aria-label="快捷打开"]')).toBeNull()
+
+  const quick = new KeyboardEvent('keydown', {
+    key: 'o',
+    ctrlKey: true,
+    shiftKey: true,
+    cancelable: true,
+  })
+  await act(async () => {
+    window.dispatchEvent(quick)
+  })
+  await settle()
+  expect(quick.defaultPrevented).toBe(true)
+  expect(vi.mocked(open)).toHaveBeenCalledTimes(1)
+  const dialog = host.querySelector<HTMLElement>('[role=dialog][aria-label="快捷打开"]')
+  expect(dialog).not.toBeNull()
+  const options = [...host.querySelectorAll('[role=option]')].map((el) => el.textContent ?? '')
+  // 列表来自已加载目录树（scanDir mock），按路径字母序首条为 a.md
+  expect(options.length).toBeGreaterThan(0)
+  expect(options[0]).toContain('a.md')
+  // 输入框自动聚焦
+  expect(document.activeElement).toBe(dialog!.querySelector('input'))
+})
+
+// T2：快捷打开弹窗计入模态阻断源；Enter 走现有 queueOpenFile 打开选中文件
+it('T2：快捷打开弹窗开启时全局快捷键被阻断，Enter 打开选中文件', async () => {
+  await mountApp()
+  vi.mocked(open).mockClear()
+
+  await act(async () => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'o', ctrlKey: true, shiftKey: true, cancelable: true }),
+    )
+  })
+  await settle()
+  expect(host.querySelector('[role=dialog][aria-label="快捷打开"]')).not.toBeNull()
+
+  // 弹窗自身计入阻断源：Ctrl+N/O/S 均不生效
+  await pressGlobalShortcuts()
+  expect(tabTitles()).toEqual([])
+  expect(vi.mocked(open)).not.toHaveBeenCalled()
+  expect(host.querySelector('[role=dialog][aria-label="快捷打开"]')).not.toBeNull()
+
+  // Enter 走 queueOpenFile 打开当前高亮的首个文件 a.md
+  const input = host.querySelector<HTMLInputElement>(
+    '[role=dialog][aria-label="快捷打开"] input',
+  )!
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  })
+  await settle()
+  expect(host.querySelector('[role=dialog][aria-label="快捷打开"]')).toBeNull()
+  expect(tabTitles()).toEqual(['a.md'])
+  expect(editorText()).toBe('AAAA')
+})

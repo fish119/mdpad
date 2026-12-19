@@ -33,6 +33,8 @@ export function useAppState() {
   /** 编辑器正文字体；null 表示使用系统默认字体 */
   const [editorFontFamily, setEditorFontFamily] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  /** 快捷打开（Ctrl+Shift+O）弹窗开关 */
+  const [quickOpen, setQuickOpen] = useState(false)
   /** 左栏宽度（px），localStorage 持久化 */
   const [leftWidth, setLeftWidth] = useState(() => readStoredInt(LS_LEFT, DEFAULT_LEFT))
   /** 右栏宽度（px），localStorage 持久化 */
@@ -90,6 +92,8 @@ export function useAppState() {
     setEditorFontFamily,
     settingsOpen,
     setSettingsOpen,
+    quickOpen,
+    setQuickOpen,
     leftWidth,
     setLeftWidth,
     rightWidth,

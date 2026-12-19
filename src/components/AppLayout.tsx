@@ -45,6 +45,8 @@ export interface AppLayoutProps {
   setEditorFontFamily: Dispatch<SetStateAction<string | null>>
   settingsOpen: boolean
   setSettingsOpen: Dispatch<SetStateAction<boolean>>
+  quickOpen: boolean
+  setQuickOpen: Dispatch<SetStateAction<boolean>>
   leftWidth: number
   setLeftWidth: Dispatch<SetStateAction<number>>
   rightWidth: number
@@ -110,6 +112,8 @@ export function AppLayout({
   setEditorFontFamily,
   settingsOpen,
   setSettingsOpen,
+  quickOpen,
+  setQuickOpen,
   leftWidth,
   setLeftWidth,
   rightWidth,
@@ -168,6 +172,7 @@ export function AppLayout({
     prompt === null &&
     externalPrompt === null &&
     !settingsOpen &&
+    !quickOpen &&
     !closeGuard.closePending &&
     guard === null &&
     menu === null
@@ -275,6 +280,10 @@ export function AppLayout({
         confirmReloadExternal={confirmReloadExternal}
         notice={notice}
         closeGuard={closeGuard}
+        quickOpen={quickOpen}
+        setQuickOpen={setQuickOpen}
+        trees={trees}
+        queueOpenFile={queueOpenFile}
       />
     </div>
   )

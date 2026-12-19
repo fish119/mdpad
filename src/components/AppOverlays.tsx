@@ -1,8 +1,9 @@
 import type { Dispatch, SetStateAction } from 'react'
-import type { ContextMenuState, NameDialogState, Tab } from '../types'
+import type { ContextMenuState, NameDialogState, Tab, TreeNode } from '../types'
 import { ContextMenu } from './ContextMenu'
 import { NameDialog } from './NameDialog'
 import { SettingsDialog } from './SettingsDialog'
+import { QuickOpenDialog } from './QuickOpenDialog'
 import { StrongExitBar } from './StrongExitBar'
 import { SaveGuardDialog } from './dialogs/SaveGuardDialog'
 import { PromptDialog } from './dialogs/PromptDialog'
@@ -20,6 +21,10 @@ export interface AppOverlaysProps {
   handleDialogConfirm: (value: string, d: NameDialogState | null) => Promise<void>
   settingsOpen: boolean
   setSettingsOpen: Dispatch<SetStateAction<boolean>>
+  quickOpen: boolean
+  setQuickOpen: Dispatch<SetStateAction<boolean>>
+  trees: Record<string, TreeNode[]>
+  queueOpenFile: (path: string) => void
   editorFontFamily: string | null
   setEditorFontFamily: Dispatch<SetStateAction<string | null>>
   editorFontStack: string
@@ -45,6 +50,10 @@ export function AppOverlays({
   handleDialogConfirm,
   settingsOpen,
   setSettingsOpen,
+  quickOpen,
+  setQuickOpen,
+  trees,
+  queueOpenFile,
   editorFontFamily,
   setEditorFontFamily,
   editorFontStack,
@@ -92,6 +101,14 @@ export function AppOverlays({
       ) : null}
 
       {notice ? <NoticeToast notice={notice} /> : null}
+
+      {quickOpen ? (
+        <QuickOpenDialog
+          trees={trees}
+          onOpen={queueOpenFile}
+          onClose={() => setQuickOpen(false)}
+        />
+      ) : null}
 
       {/* ===================== 二次强退逃生入口 ===================== */}
       {closeGuard.forceExitVisible ? (

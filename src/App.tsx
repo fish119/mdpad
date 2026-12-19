@@ -55,6 +55,8 @@ export default function App() {
     prompt,
     dialog,
     settingsOpen,
+    quickOpen,
+    setQuickOpen,
     setEditorFontFamily,
     setContentWidthPercent,
     lastSelectedDirRef,
@@ -233,6 +235,7 @@ export default function App() {
     handleNewDraft,
     handleOpenFileDialog,
     saveActive,
+    openQuickOpen: () => setQuickOpen(true),
     dialog,
     prompt,
     externalPrompt,
@@ -240,6 +243,7 @@ export default function App() {
     closePending: closeGuard.closePending,
     guard,
     notice,
+    quickOpen,
   })
 
   const interactions = useAppInteractions({

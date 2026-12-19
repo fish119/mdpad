@@ -5,6 +5,7 @@ export interface ShortcutsDeps {
   handleNewDraft: () => Promise<void>
   handleOpenFileDialog: () => Promise<void>
   saveActive: () => Promise<void>
+  openQuickOpen: () => void
   dialog: NameDialogState | null
   prompt: object | null
   externalPrompt: object | null
@@ -12,6 +13,7 @@ export interface ShortcutsDeps {
   closePending: boolean
   guard: object | null
   notice: string | null
+  quickOpen: boolean
 }
 
 export function useShortcuts(deps: ShortcutsDeps): void {
@@ -29,6 +31,7 @@ export function useShortcuts(deps: ShortcutsDeps): void {
     handleNewDraft: deps.handleNewDraft,
     handleOpenFileDialog: deps.handleOpenFileDialog,
     saveActive: deps.saveActive,
+    openQuickOpen: deps.openQuickOpen,
   })
   /** 弹窗 / 外部变更提示开启时短路全局快捷键（M-13）；经 ref 读取最新值，避免闭包陈旧 */
   const shortcutBlockedRef = useRef(false)
@@ -37,6 +40,7 @@ export function useShortcuts(deps: ShortcutsDeps): void {
       handleNewDraft,
       handleOpenFileDialog,
       saveActive,
+      openQuickOpen,
       dialog,
       prompt,
       externalPrompt,
@@ -44,8 +48,14 @@ export function useShortcuts(deps: ShortcutsDeps): void {
       closePending,
       guard,
       notice,
+      quickOpen,
     } = depsRef.current
-    shortcutActionsRef.current = { handleNewDraft, handleOpenFileDialog, saveActive }
+    shortcutActionsRef.current = {
+      handleNewDraft,
+      handleOpenFileDialog,
+      saveActive,
+      openQuickOpen,
+    }
     shortcutBlockedRef.current =
       dialog !== null ||
       prompt !== null ||
@@ -53,7 +63,8 @@ export function useShortcuts(deps: ShortcutsDeps): void {
       settingsOpen ||
       closePending ||
       guard !== null ||
-      notice !== null
+      notice !== null ||
+      quickOpen
   })
 
   useEffect(() => {
@@ -70,6 +81,7 @@ export function useShortcuts(deps: ShortcutsDeps): void {
       if (shortcutBlockedRef.current) return
       const actions = shortcutActionsRef.current
       if (key === 'n') void actions.handleNewDraft()
+      else if (key === 'o' && e.shiftKey) actions.openQuickOpen()
       else if (key === 'o') void actions.handleOpenFileDialog()
       else void actions.saveActive()
     }
