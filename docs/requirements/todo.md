@@ -2,9 +2,7 @@
 
 ## 当前版本（v1.0.6，冻结范围见 docs/releases/v1.0.6.md）
 
-- P-6 侧边栏删除至回收站前二次确认（M-7）→ T3
-- P-7 TOC 空标题下标错位与重复监听泄漏修补（M-8 + M-9）→ T3
-- v1.0.5 §9.1 降级项：useAppEvents 双轨合一、useShortcuts blockedRef 同帧窗口 → T3
+- （空：v1.0.6 冻结范围已全部交付，见 `docs/archive/todo-v1.0.6.md`；下一版本待规划）
 
 ## 留池
 
