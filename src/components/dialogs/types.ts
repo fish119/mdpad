@@ -24,9 +24,4 @@ export type SaveGuardState = {
   onResolve: (action: SaveGuardAction) => void
 } | null
 
-/** 当前标签被外部修改、且与未保存内容冲突时的提示 */
-export interface ExternalPromptState {
-  tabId: string
-  path: string
-  newMd: string
-}
+export type { ExternalPromptState } from '../../hooks/useExternalChanges'

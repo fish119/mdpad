@@ -1,25 +1,16 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { CSSProperties, MouseEvent } from 'react'
+import type { CSSProperties } from 'react'
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { listen } from '@tauri-apps/api/event'
-import type { ContextMenuState, NameDialogState, NodeKind, Tab, TreeNode, Workspace } from './types'
+import type { ContextMenuState, NameDialogState, Tab, TreeNode, Workspace } from './types'
 import {
-  addWorkspace,
-  createFile,
-  createFolder,
-  deleteToTrash,
   errMsg,
   getEditorContentWidthPercent,
   getEditorFontFamily,
   getOpenTabs,
   listWorkspaces,
-  moveEntry,
   pathExists,
   readFile,
-  removeWorkspace,
-  renameEntry,
   scanDir,
   setOpenTabs,
   setWatchedFiles,
@@ -40,7 +31,7 @@ import { ExternalChangeDialog } from './components/dialogs/ExternalChangeDialog'
 import { NoticeToast } from './components/dialogs/NoticeToast'
 import { StatusBar } from './components/StatusBar'
 import { EmptyState } from './components/EmptyState'
-import type { ExternalPromptState, PromptChoice, PromptState, SaveGuardAction, SaveGuardState } from './components/dialogs/types'
+import type { PromptChoice, PromptState, SaveGuardAction, SaveGuardState } from './components/dialogs/types'
 import type { Editor } from '@tiptap/core'
 import {
   closeTab as closeTabLogic,
@@ -53,16 +44,18 @@ import {
   isUnder,
   reorderTabs,
   restoreTabs,
-  retargetTabs,
   samePath,
   toOpenTabRecords,
 } from './utils/tabs'
-import { detectSourceFormat, normalizeLineEndings, restoreSourceFormat } from './utils/markdownGuard'
+import { restoreSourceFormat } from './utils/markdownGuard'
 import { readStoredInt, writeStoredValue } from './utils/safeStorage'
 import { useTabs } from './hooks/useTabs'
 import { useSavePipeline } from './hooks/useSavePipeline'
 import { useCloseGuard, countUnsavedTabs } from './hooks/useCloseGuard'
 import { useTabSwitch } from './hooks/useTabSwitch'
+import { useFileOps } from './hooks/useFileOps'
+import { useExternalChanges } from './hooks/useExternalChanges'
+import { useAppEvents } from './hooks/useAppEvents'
 
 // 编辑器依赖最重，拆成独立 chunk；先显示三栏框架，再异步挂载编辑器。
 const TiptapEditor = lazy(() =>
@@ -165,7 +158,6 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null)
   /** dirty 保护弹窗 */
   const [guard, setGuard] = useState<SaveGuardState>(null)
-  const [externalPrompt, setExternalPrompt] = useState<ExternalPromptState | null>(null)
   /** 通用弹窗：写盘保护确认 / 另存为覆盖确认 / 文件解析失败提示 */
   const [prompt, setPrompt] = useState<PromptState | null>(null)
   /** 编辑器正文字体；null 表示使用系统默认字体 */
@@ -255,18 +247,62 @@ export default function App() {
   useEffect(() => {
     workspacesRef.current = workspaces
   })
-  const externalPromptRef = useRef<ExternalPromptState | null>(null)
 
-  /** 同一时刻只保留一个外部变更提示 */
-  function showExternalPrompt(next: ExternalPromptState) {
-    externalPromptRef.current = next
-    setExternalPrompt(next)
-  }
+  // ---------------- 文件操作 / 外部变更 hooks ----------------
+  const {
+    refreshAll,
+    handleAddWorkspace,
+    handleRemoveWorkspace,
+    toggleExpand,
+    openMenu,
+    handleMenuSelect,
+    handleDelete,
+    handleDialogConfirm,
+    handleSidebarRename,
+    handleMove,
+    handleAddCurrentDir,
+  } = useFileOps({
+    setWorkspaces,
+    setTrees,
+    setExpanded,
+    setMenu,
+    setDialog,
+    setError,
+    showNotice,
+    openPrompt,
+    lastSelectedDirRef,
+    workspacesRef,
+    tabsRef,
+    commitTabs,
+    waitForPendingWritesFor,
+    forceCloseTabs,
+    queueOpenFile,
+    getCurrentPath: () => currentPath,
+  })
 
-  function hideExternalPrompt() {
-    externalPromptRef.current = null
-    setExternalPrompt(null)
-  }
+  const {
+    externalPrompt,
+    externalPromptRef,
+    hideExternalPrompt,
+    resolveExternalChange,
+    handleExternalFileChange,
+    handlePathRemoved,
+    keepLocalChanges,
+    confirmReloadExternal,
+  } = useExternalChanges({
+    getTab,
+    findTabByPath,
+    activeTabIdRef,
+    contentRef,
+    updateTab,
+    cancelPendingSave,
+    scheduleSave,
+    showNotice,
+    forceCloseTabs,
+    workspacesRef,
+    handleRemoveWorkspace,
+    showTabInEditor,
+  })
 
   function showNotice(text: string) {
     setNotice(text)
@@ -431,107 +467,6 @@ export default function App() {
     void setWatchedFiles(watchedFilesKey === '' ? [] : watchedFilesKey.split('\n')).catch(() => {})
   }, [bootReady, watchedFilesKey])
 
-  async function refreshAll(list: Workspace[]) {
-    const next: Record<string, TreeNode[]> = {}
-    for (const w of list) {
-      try {
-        next[w.path] = await scanDir(w.path)
-      } catch {
-        // 工作区目录已不存在（例如在资源管理器中被删除）：移除其目录树，避免残留空工作区
-        setTrees((prev) => {
-          const n = { ...prev }
-          delete n[w.path]
-          return n
-        })
-      }
-    }
-    setTrees((prev) => ({ ...prev, ...next }))
-  }
-
-  // ==========================================================================
-  // 工作区 / 目录树 操作
-  // ==========================================================================
-  async function handleAddWorkspace() {
-    try {
-      const dir = await open({ directory: true, title: '选择要添加的本地文件夹' })
-      if (typeof dir !== 'string') return
-      const ws = await addWorkspace(dir)
-      setWorkspaces(ws)
-      const tree = await scanDir(dir)
-      setTrees((prev) => ({ ...prev, [dir]: tree }))
-    } catch (e) {
-      setError(errMsg(e))
-    }
-  }
-
-  /** 移除工作区只影响目录树：已打开的标签原样保留 */
-  async function handleRemoveWorkspace(path: string) {
-    try {
-      const ws = await removeWorkspace(path)
-      setWorkspaces(ws)
-      setTrees((prev) => {
-        const next = { ...prev }
-        delete next[path]
-        return next
-      })
-      setExpanded((prev) => {
-        const next = new Set<string>()
-        for (const p of prev) {
-          if (!isUnder(path, p)) next.add(p)
-        }
-        return next
-      })
-    } catch (e) {
-      setError(errMsg(e))
-    }
-  }
-
-  function toggleExpand(path: string) {
-    setExpanded((prev) => {
-      const next = new Set(prev)
-      if (next.has(path)) next.delete(path)
-      else next.add(path)
-      return next
-    })
-  }
-
-  function openMenu(e: MouseEvent, kind: NodeKind, node: { path: string; name: string }) {
-    setMenu({ x: e.clientX, y: e.clientY, kind, path: node.path, name: node.name })
-  }
-
-  async function handleMenuSelect(action: string) {
-    const m = menu
-    setMenu(null)
-    if (!m) return
-    switch (action) {
-      case 'new-file':
-        lastSelectedDirRef.current = m.path
-        setDialog({ mode: 'new-file', parentPath: m.path })
-        break
-      case 'new-folder':
-        lastSelectedDirRef.current = m.path
-        setDialog({ mode: 'new-folder', parentPath: m.path })
-        break
-      case 'rename':
-        setDialog({ mode: 'rename', targetPath: m.path, initialName: m.name })
-        break
-      case 'delete':
-        await handleDelete(m.path)
-        break
-      case 'copy-path':
-        try {
-          await navigator.clipboard.writeText(m.path)
-          showNotice('已拷贝路径')
-        } catch {
-          showNotice('拷贝路径失败')
-        }
-        break
-      case 'remove-workspace':
-        await handleRemoveWorkspace(m.path)
-        break
-    }
-  }
-
   /** 关闭所有满足条件的标签；dirty 标签先确认，返回是否真的执行了关闭（未命中视为 true） */
   async function forceCloseTabs(
     shouldClose: (tab: Tab) => boolean,
@@ -582,95 +517,6 @@ export default function App() {
     loadedTabIdRef.current = null
     setTocItems([])
     setActiveHeadingId(null)
-  }
-
-  async function handleDelete(path: string, options?: { confirmTrash?: boolean }) {
-    const shouldClose = (tab: Tab) => tab.path !== null && isUnder(path, tab.path)
-    const dirtyMatched = tabsRef.current.filter((tab) => shouldClose(tab) && tab.dirty)
-    if (dirtyMatched.length > 0) {
-      const names = dirtyMatched.slice(0, 3).map((tab) => `「${tab.title}」`).join('、')
-      const more = dirtyMatched.length > 3 ? ` 等 ${dirtyMatched.length} 个` : ''
-      const choice = await openPrompt(
-        '删除前确认',
-        `${names}${more} 有未保存的修改，删除后将连同文件一起移入回收站，未保存内容无法恢复。`,
-        { confirmLabel: '删除', danger: true },
-      )
-      if (choice !== 'confirm') return
-    } else if (options?.confirmTrash) {
-      // 侧边栏 Del 快捷键：无未保存标签时也需一次回收站确认
-      const choice = await openPrompt(
-        '移入回收站？',
-        `确定将「${fileNameOf(path)}」移入 Windows 回收站吗？可在回收站中恢复。`,
-        { confirmLabel: '移入回收站', danger: true },
-      )
-      if (choice !== 'confirm') return
-    }
-    // S4：等待该路径下的在飞写盘结束，避免删除后旧写盘把文件写回复活
-    await waitForPendingWritesFor(path)
-    try {
-      await deleteToTrash(path)
-      // 必须先于刷新目录树关闭标签：否则自动保存会把已删除的文件重新写回
-      await forceCloseTabs(shouldClose, { skipConfirm: true })
-      await refreshAll(workspacesRef.current)
-    } catch (e) {
-      setError(errMsg(e))
-    }
-  }
-
-  async function handleDialogConfirm(value: string) {
-    const d = dialog
-    setDialog(null)
-    if (!d) return
-    try {
-      if (d.mode === 'new-file') {
-        const parent = d.parentPath ?? ''
-        await createFile(parent, value)
-        // 新建完直接打开
-        const createdPath = `${parent.replace(/[/\\]$/, '')}\\${fileNameOf(null, ensureMd(value))}`
-        await refreshAll(workspacesRef.current)
-        // 等目录树刷新完再定位选中
-        setExpanded((prev) => {
-          const next = new Set(prev)
-          next.add(parent)
-          return next
-        })
-        queueOpenFile(createdPath)
-      } else if (d.mode === 'new-folder') {
-        await createFolder(d.parentPath ?? '', value)
-      } else if (d.mode === 'rename') {
-        // S4：重命名前等待该路径下的在飞写盘结束，避免旧路径写盘复活文件
-        await waitForPendingWritesFor(d.targetPath ?? '')
-        const newPath = await renameEntry(d.targetPath ?? '', value)
-        // 同步所有匹配标签（含文件夹内文件），不能只改当前标签
-        commitTabs(retargetTabs(tabsRef.current, d.targetPath ?? '', newPath))
-      }
-      await refreshAll(workspacesRef.current)
-    } catch (e) {
-      setError(errMsg(e))
-    }
-  }
-
-  /** 侧边栏 F2：复用既有重命名弹窗与确认链路 */
-  function handleSidebarRename(node: { path: string; name: string }) {
-    setDialog({ mode: 'rename', targetPath: node.path, initialName: node.name })
-  }
-
-  function ensureMd(name: string): string {
-    return name.toLowerCase().endsWith('.md') ? name : `${name}.md`
-  }
-
-  async function handleMove(from: string, toDir: string) {
-    // S4：移动前等待该路径下的在飞写盘结束，避免旧路径写盘复活文件
-    await waitForPendingWritesFor(from)
-    try {
-      await moveEntry(from, toDir)
-      const newPath = `${toDir.replace(/[/\\]$/, '')}\\${fileNameOf(from)}`
-      // 同步所有匹配标签（含文件夹内文件）的路径与标题
-      commitTabs(retargetTabs(tabsRef.current, from, newPath))
-      await refreshAll(workspacesRef.current)
-    } catch (e) {
-      setError(errMsg(e))
-    }
   }
 
   // ==========================================================================
@@ -823,20 +669,6 @@ export default function App() {
       setActiveHeadingId(null)
     }
     if (result.tabs.length === 0) enterEmptyState()
-  }
-
-  async function handleAddCurrentDir() {
-    const dir = currentPath ? dirOf(currentPath) : null
-    if (!dir) return
-    try {
-      const ws = await addWorkspace(dir)
-      const tree = await scanDir(dir)
-      setWorkspaces(ws)
-      setTrees((prev) => ({ ...prev, [dir]: tree }))
-      setExpanded((prev) => new Set(prev).add(dir))
-    } catch (e) {
-      setError(errMsg(e))
-    }
   }
 
   async function handleOpenFileDialog() {
@@ -1065,111 +897,6 @@ export default function App() {
   }
 
   // ==========================================================================
-  // 外部文件变更
-  // ==========================================================================
-  /** 读取磁盘最新内容并处理：有未保存更改 → 冲突提示；否则直接重载并同步已保存快照 */
-  async function resolveExternalChange(tabId: string, path: string) {
-    let newMd: string
-    try {
-      newMd = await readFile(path)
-    } catch {
-      return // 文件可能已被删除 / 占用，忽略
-    }
-    const tab = getTab(tabId)
-    if (!tab || tab.path === null || !samePath(tab.path, path)) return
-    // 行尾风格不同不算内容变化（编辑器内统一为 \n，磁盘上可能是 \r\n）
-    const current = contentRef.current.get(tabId)
-    if (current !== undefined && normalizeLineEndings(newMd) === normalizeLineEndings(current)) {
-      return // 内容已一致，无需动作
-    }
-    if (tab.dirty) {
-      // 先停掉待执行的自动保存，避免在用户裁决前把本地内容覆盖到外部修改之上
-      cancelPendingSave(tabId)
-      updateTab(tabId, { externalChange: { newMd } })
-      // G6：提示框已打开时，外部再次修改 → 刷新待裁决内容，而不是直接丢弃
-      showExternalPrompt({ tabId, path, newMd })
-    } else {
-      applyExternalReload(tabId, newMd)
-    }
-  }
-
-  /** 处理 fs://file-changed：按路径映射到标签；非当前标签只做标记，切回时再处理 */
-  async function handleExternalFileChange(changedPath: string) {
-    const tab = findTabByPath(changedPath)
-    if (!tab || tab.path === null) return
-    if (tab.id === activeTabIdRef.current) {
-      void resolveExternalChange(tab.id, changedPath)
-    } else {
-      let newMd: string
-      try {
-        newMd = await readFile(changedPath)
-      } catch {
-        return
-      }
-      if (normalizeLineEndings(newMd) === normalizeLineEndings(tab.lastSavedContent)) return
-      updateTab(tab.id, { externalChange: { newMd } })
-    }
-  }
-
-  /** 处理 fs://path-removed：文件/目录被外部删除 → 关闭其下所有标签；工作区根目录被删则移除工作区 */
-  async function handlePathRemoved(removedPath: string) {
-    // S2：watcher 事件可能有误报（自身写盘 / 防病毒占用等），先向后端复核确实已不存在
-    if (await pathExists(removedPath)) return
-    // 文件被删：isUnder(文件, 标签路径) 命中该文件；目录被删：命中其下所有文件
-    const closed = await forceCloseTabs((tab) => tab.path !== null && isUnder(removedPath, tab.path))
-    if (!closed) return
-    const ws = workspacesRef.current.find((w) => samePath(w.path, removedPath))
-    if (ws) {
-      await handleRemoveWorkspace(ws.path)
-    }
-  }
-
-  /** 把磁盘最新内容载入标签，并同步 lastSavedContent（避免立即显示未保存） */
-  function applyExternalReload(tabId: string, newMd: string) {
-    const tab = getTab(tabId)
-    if (!tab) return
-    cancelPendingSave(tabId)
-    contentRef.current.set(tabId, newMd)
-    // S4：写入版本号单调递增，外部重载不归零，避免与在飞写盘版本比对错乱
-    updateTab(tabId, {
-      lastSavedContent: newMd,
-      dirty: false,
-      externalChange: null,
-      // 行尾风格可能变化；写盘保护状态由随后的重载结果重新判定
-      unsupportedReason: null,
-      ...detectSourceFormat(newMd),
-    })
-    if (externalPromptRef.current?.tabId === tabId) hideExternalPrompt()
-    if (activeTabIdRef.current === tabId) {
-      const loaded = showTabInEditor(getTab(tabId), { force: true })
-      if (loaded) showNotice(`「${tab.title}」已被外部修改，已重新加载`)
-    }
-  }
-
-  /** 冲突提示里选择「保留本地更改」：丢弃外部版本，本地内容保持未保存状态 */
-  function keepLocalChanges(tabId: string) {
-    hideExternalPrompt()
-    const tab = getTab(tabId)
-    if (!tab) return
-    updateTab(tabId, { externalChange: null })
-    if (tab.path !== null && tab.dirty && tab.unsupportedReason === null) scheduleSave(tabId)
-  }
-
-  /** 冲突提示里选择「重新加载」：点击时再复核一次磁盘，保证载入的是最新内容 */
-  async function confirmReloadExternal() {
-    const state = externalPromptRef.current
-    if (!state) return
-    let newMd: string
-    try {
-      newMd = await readFile(state.path)
-    } catch {
-      hideExternalPrompt()
-      return
-    }
-    applyExternalReload(state.tabId, newMd)
-  }
-
-  // ==========================================================================
   // 关闭 / 退出：无未保存内容直接退出，有则弹一次保存确认
   // ==========================================================================
   /**
@@ -1236,79 +963,15 @@ export default function App() {
   }
 
   // 挂载时订阅 Rust 端 emit 的事件（只订阅一次，经 actionsRef 调最新实现）
-  const actionsRef = useRef({ openOrFocus, handleExternalFileChange, handlePathRemoved, handleExitRequest })
-  // C9：不在渲染期写 ref；渲染后由 effect 同步最新回调，供只订阅一次的事件监听读取
-  useEffect(() => {
-    actionsRef.current = { openOrFocus, handleExternalFileChange, handlePathRemoved, handleExitRequest }
+  useAppEvents({
+    openOrFocus,
+    handleExternalFileChange,
+    handlePathRemoved,
+    handleExitRequest,
+    refreshAll,
+    workspacesRef,
+    queueOpenFile,
   })
-
-  useEffect(() => {
-    let treeTimer: number | null = null
-    let unlistenTree: (() => void) | null = null
-    let unlistenFile: (() => void) | null = null
-    let unlistenRemoved: (() => void) | null = null
-    let unlistenOpen: (() => void) | null = null
-    let unlistenDrop: (() => void) | null = null
-    let unlistenExit: (() => void) | null = null
-    let cancelled = false
-
-    void (async () => {
-      unlistenTree = await listen('fs://tree-changed', () => {
-        // 250ms 防抖：外部批量操作（git checkout 等）只触发一次刷新
-        if (treeTimer) window.clearTimeout(treeTimer)
-        treeTimer = window.setTimeout(() => {
-          void refreshAll(workspacesRef.current)
-        }, 250)
-      })
-      if (cancelled) {
-        unlistenTree?.()
-        return
-      }
-      unlistenRemoved = await listen<string>('fs://path-removed', (e) => {
-        if (!cancelled) void actionsRef.current.handlePathRemoved(e.payload)
-      })
-      if (cancelled) {
-        unlistenRemoved?.()
-        return
-      }
-      unlistenFile = await listen<string>('fs://file-changed', (e) => {
-        if (cancelled) return
-        void actionsRef.current.handleExternalFileChange(e.payload)
-      })
-      if (cancelled) return
-      unlistenOpen = await listen<string>('open-external-file', (e) => {
-        if (!cancelled) queueOpenFile(e.payload)
-      })
-      if (cancelled) {
-        unlistenOpen?.()
-        return
-      }
-      unlistenExit = await listen('app:exit-requested', () => {
-        if (!cancelled) void actionsRef.current.handleExitRequest()
-      })
-      if (cancelled) {
-        unlistenExit?.()
-        return
-      }
-      unlistenDrop = await getCurrentWebview().onDragDropEvent((event) => {
-        if (cancelled || event.payload.type !== 'drop') return
-        const path = event.payload.paths.find(isSupportedOpenPath)
-        if (path) queueOpenFile(path)
-      })
-    })()
-
-    return () => {
-      cancelled = true
-      if (treeTimer) window.clearTimeout(treeTimer)
-      unlistenTree?.()
-      unlistenFile?.()
-      unlistenRemoved?.()
-      unlistenOpen?.()
-      unlistenDrop?.()
-      unlistenExit?.()
-    }
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
   // ==========================================================================
   // 快捷键
@@ -1581,9 +1244,9 @@ export default function App() {
       </aside>
 
       {/* ===================== 右键菜单 ===================== */}
-      {menu ? <ContextMenu state={menu} onSelect={handleMenuSelect} /> : null}
+      {menu ? <ContextMenu state={menu} onSelect={(action) => handleMenuSelect(action, menu)} /> : null}
       {dialog ? (
-        <NameDialog state={dialog} onConfirm={handleDialogConfirm} onCancel={() => setDialog(null)} />
+        <NameDialog state={dialog} onConfirm={(value) => handleDialogConfirm(value, dialog)} onCancel={() => setDialog(null)} />
       ) : null}
       {settingsOpen ? (
         <SettingsDialog
