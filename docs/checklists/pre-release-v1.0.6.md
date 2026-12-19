@@ -3,7 +3,7 @@
 > 版本：v1.0.6（由 `docs/checklists/pre-release.md` 模板复制并重置全部勾选与证据）
 > 用途：便携版 / 正式版发布前逐项勾选，每项必须留下「证据位置」。
 > 依据：`docs/workflow.md` §6 发版纪律；`docs/releases/v1.0.6.md`（唯一冻结范围与验收结论来源）。
-> 状态：进行中（2026-12-19）——A/B/C/D/F 组已留证；E 组「标签指向正确提交」「压缩包与校验值」待步骤 5（commit → tag `v1.0.6`，push 须用户回复「提交」）后回填。
+> 状态：发布卡收尾完成（2026-12-19）——A/B/C/D/E/F 组已留证；zip 已生成不上传；GitHub Release 由用户手动创建。
 
 ## 0. 使用说明
 
@@ -71,8 +71,8 @@
 | :---: | --- | --- |
 | ☑ | 版本号一致（package.json / Cargo.toml / tauri.conf.json） | 五处均为 `1.0.6`：`package.json` L4、`package-lock.json` L3/L9、`src-tauri/Cargo.toml` L3、`src-tauri/Cargo.lock` L2031–L2032（`mdpad`）、`src-tauri/tauri.conf.json` L4；见 `docs/evidence/v1.0.6-verification.md` §二 |
 | ☑ | 发布说明完整 | 版本卡 §7 交付记录 / §8 已知问题 / §9 真机验收记录已按代码证据回填（见证据摘要 §三） |
-| ☑ | 标签指向正确提交 | 本地 annotated tag `v1.0.6`（tag object `75bf40f`）→ `daa9747`（版本对齐与留证提交，amend 回填后）；`git for-each-ref refs/tags/v1.0.6` 复核；远端推送待用户回复「提交」 |
-| ☐ | 压缩包与校验值已生成 | exe 已生成：`src-tauri/target/release/mdpad.exe` 10,418,176 字节 / SHA256 `A44A13FBEED144904384EB65E19762B35AD66FA7B61025AE8F8792AC51620FCE`（FileVersion/ProductVersion `1.0.6`）；zip 若需生成另行确认 |
+| ☑ | 标签指向正确提交 | annotated tag `v1.0.6`（tag object `e37aba5`）→ `07d9917`（版本对齐与留证提交）；`git for-each-ref refs/tags/v1.0.6` 与 `git ls-remote origin refs/tags/v1.0.6`（`e37aba576072...`）一致，已推送 |
+| ☑ | 压缩包与校验值已生成 | exe：`src-tauri/target/release/mdpad.exe` 10,418,176 字节 / SHA256 `A44A13FBEED144904384EB65E19762B35AD66FA7B61025AE8F8792AC51620FCE`（FileVersion/ProductVersion `1.0.6`）；zip：`.dev-data/MDPad-v1.0.6-win64-portable.zip` 3,401,003 字节 / SHA256 `2C3EE515BD9DB7E521572ECFCBEADB65C4138688E5A0887F45E0E0A4D34F5696`（内含 `mdpad.exe` 单文件，内层哈希与构建产物一致）；生成后不上传，由用户手动创建 GitHub Release |
 | ☑ | 已知问题已记录 | 版本卡 §8：T1-L1~L5、T2-L1~L3、T3 两项遗留均记录并已获用户裁决 |
 | ☑ | 验收人与日期已记录 | 用户（C 组开发环境验收 + D 组隔离冒烟），2026-12-19 |
 
@@ -92,6 +92,6 @@
 
 - 验收人：用户（C 组开发环境验收 2026-12-19 通过；D 组隔离冒烟 `E:\test` 2026-12-19 通过）
 - 验收日期：2026-12-19
-- 验收产物：`src-tauri/target/release/mdpad.exe` 10,418,176 字节（SHA256 `A44A13FBEED144904384EB65E19762B35AD66FA7B61025AE8F8792AC51620FCE`，FileVersion/ProductVersion `1.0.6`）；隔离副本 `E:\test\mdpad.exe` 哈希一致
+- 验收产物：`src-tauri/target/release/mdpad.exe` 10,418,176 字节（SHA256 `A44A13FBEED144904384EB65E19762B35AD66FA7B61025AE8F8792AC51620FCE`，FileVersion/ProductVersion `1.0.6`）；隔离副本 `E:\test\mdpad.exe` 哈希一致；`.dev-data/MDPad-v1.0.6-win64-portable.zip` 3,401,003 字节（SHA256 `2C3EE515BD9DB7E521572ECFCBEADB65C4138688E5A0887F45E0E0A4D34F5696`，内含 `mdpad.exe`）；zip 不上传，GitHub Release 由用户手动创建
 - 检查证据：`logs/check-20261219-221559.log`、`logs/cargo-test-20261219-221738.log`；结论级摘要 `docs/evidence/v1.0.6-verification.md`
-- 备注：步骤 4 隔离冒烟已通过；步骤 5 本地 commit `daa9747` + annotated tag `v1.0.6` 已完成（tag object `75bf40f`），**push 待用户回复「提交」**；步骤 6 GitHub Release 未执行（须用户另行明确下令）；`docs/requirements/inbox.md`、`docs/requirements/non-goals.md` 两处改动经用户确认属本次发布一并提交。
+- 备注：步骤 4 隔离冒烟已通过；步骤 5 本地 commit `07d9917` + annotated tag `v1.0.6`（tag object `e37aba5`）已完成并 push；步骤 6 zip 已生成（不上传），GitHub Release 由用户手动创建；`docs/requirements/inbox.md`、`docs/requirements/non-goals.md` 两处改动经用户确认属本次发布一并提交。
