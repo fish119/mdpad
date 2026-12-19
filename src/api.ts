@@ -49,6 +49,11 @@ export function pathExists(path: string): Promise<boolean> {
   return invoke('path_exists', { path })
 }
 
+/** 在资源管理器中打开工作区内的路径：文件定位选中，目录直接打开 */
+export function revealInExplorer(path: string): Promise<void> {
+  return invoke('reveal_in_explorer', { path })
+}
+
 export function takePendingOpenFile(): Promise<string | null> {
   return invoke('take_pending_open_file')
 }

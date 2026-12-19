@@ -18,6 +18,7 @@ fn exit_app(window: WebviewWindow) -> Result<(), String> {
 
 mod external_file;
 mod fs;
+mod reveal;
 mod watcher;
 
 pub(crate) fn portable_data_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
@@ -63,6 +64,7 @@ pub fn run() {
             fs::read_file,
             fs::write_file,
             fs::path_exists,
+            reveal::reveal_in_explorer,
             fs::list_system_fonts,
             fs::get_editor_font_family,
             fs::set_editor_font_family,

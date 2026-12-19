@@ -50,3 +50,23 @@ it.each(['workspace', 'folder', 'file'] as const)(
     expect(onSelect).toHaveBeenCalledWith('copy-path')
   },
 )
+
+it.each(['workspace', 'folder', 'file'] as const)(
+  'T1：%s 右键菜单含「在资源管理器中打开」，位于「拷贝路径」之后、危险项之前',
+  async (kind) => {
+    const { onSelect, labels } = await renderMenu(kind)
+    const copyIndex = labels.indexOf('拷贝路径')
+    const revealIndex = labels.indexOf('在资源管理器中打开')
+    const dangerIndex = labels.indexOf(kind === 'workspace' ? '移除工作区' : '删除至回收站')
+    expect(copyIndex).toBeGreaterThanOrEqual(0)
+    expect(revealIndex).toBe(copyIndex + 1)
+    expect(dangerIndex).toBeGreaterThan(revealIndex)
+    const button = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent === '在资源管理器中打开',
+    )!
+    await act(async () => {
+      button.click()
+    })
+    expect(onSelect).toHaveBeenCalledWith('reveal-in-explorer')
+  },
+)

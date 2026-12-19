@@ -2,15 +2,8 @@ import { useEffect, useRef } from 'react'
 import type { Dispatch, MouseEvent, MutableRefObject, SetStateAction } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import {
-  addWorkspace,
-  createFile,
-  createFolder,
-  deleteToTrash,
-  errMsg,
-  moveEntry,
-  removeWorkspace,
-  renameEntry,
-  scanDir,
+  addWorkspace, createFile, createFolder, deleteToTrash, errMsg, moveEntry,
+  removeWorkspace, renameEntry, revealInExplorer, scanDir,
 } from '../api'
 import type { ContextMenuState, NameDialogState, NodeKind, Tab, TreeNode, Workspace } from '../types'
 import { dirOf, fileNameOf, isUnder, retargetTabs } from '../utils/tabs'
@@ -133,7 +126,7 @@ export function useFileOps(deps: FileOpsDeps): FileOpsApi {
   }
 
   async function handleMenuSelect(action: string, m: ContextMenuState | null) {
-    const { setMenu, lastSelectedDirRef, setDialog, showNotice } = depsRef.current
+    const { setMenu, lastSelectedDirRef, setDialog, showNotice, setError } = depsRef.current
     setMenu(null)
     if (!m) return
     switch (action) {
@@ -157,6 +150,13 @@ export function useFileOps(deps: FileOpsDeps): FileOpsApi {
           showNotice('已拷贝路径')
         } catch {
           showNotice('拷贝路径失败')
+        }
+        break
+      case 'reveal-in-explorer':
+        try {
+          await revealInExplorer(m.path)
+        } catch (e) {
+          setError(errMsg(e))
         }
         break
       case 'remove-workspace':
