@@ -1,21 +1,10 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { open, save } from '@tauri-apps/plugin-dialog'
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { open } from '@tauri-apps/plugin-dialog'
 import type { ContextMenuState, NameDialogState, Tab, TreeNode, Workspace } from './types'
 import {
   errMsg,
-  getEditorContentWidthPercent,
-  getEditorFontFamily,
-  getOpenTabs,
-  listWorkspaces,
-  pathExists,
   readFile,
-  scanDir,
-  setOpenTabs,
-  setWatchedFiles,
-  takePendingOpenFile,
-  writeFile,
 } from './api'
 import { FileTree } from './components/FileTree'
 import { ContextMenu } from './components/ContextMenu'
@@ -43,19 +32,19 @@ import {
   isSupportedOpenPath,
   isUnder,
   reorderTabs,
-  restoreTabs,
-  samePath,
-  toOpenTabRecords,
 } from './utils/tabs'
-import { restoreSourceFormat } from './utils/markdownGuard'
 import { readStoredInt, writeStoredValue } from './utils/safeStorage'
 import { useTabs } from './hooks/useTabs'
 import { useSavePipeline } from './hooks/useSavePipeline'
-import { useCloseGuard, countUnsavedTabs } from './hooks/useCloseGuard'
+import { useSaveActions } from './hooks/useSaveActions'
+import { useExitGuard } from './hooks/useExitGuard'
+import { useCloseGuard } from './hooks/useCloseGuard'
 import { useTabSwitch } from './hooks/useTabSwitch'
 import { useFileOps } from './hooks/useFileOps'
 import { useExternalChanges } from './hooks/useExternalChanges'
+import { useBootstrap } from './hooks/useBootstrap'
 import { useAppEvents } from './hooks/useAppEvents'
+import { useShortcuts } from './hooks/useShortcuts'
 
 // 编辑器依赖最重，拆成独立 chunk；先显示三栏框架，再异步挂载编辑器。
 const TiptapEditor = lazy(() =>
@@ -175,14 +164,6 @@ export default function App() {
   const [editorReady, setEditorReady] = useState(false)
   /** 首屏壳渲染后再挂载编辑器，避免 Tiptap 阻塞窗口显示 */
   const [editorMounted, setEditorMounted] = useState(false)
-  /** 启动恢复是否完成：完成前不持久化标签（否则会把空列表写回配置） */
-  const [bootReady, setBootReady] = useState(false)
-  const bootstrappedRef = useRef(false)
-  /** bootReady 的同步镜像：事件监听里的 queueOpenFile 只在挂载时绑定一次，读不到新 state */
-  const bootReadyRef = useRef(false)
-  /** 启动恢复完成前排队的打开请求，恢复完成后统一执行 */
-  const pendingOpensRef = useRef<string[]>([])
-
   /** 打开文件统一入口：冷启动 / 单实例 / Ctrl+O / 拖拽都先到这里，再走 openOrFocus */
   function queueOpenFile(path: string) {
     if (!isSupportedOpenPath(path)) return
@@ -205,6 +186,12 @@ export default function App() {
   const storageAlertedRef = useRef(false)
   const promptResolveRef = useRef<((choice: PromptChoice) => void) | null>(null)
 
+  // 监听回调只在挂载时订阅一次，用 ref 读取最新状态，避免闭包陈旧
+  const workspacesRef = useRef<Workspace[]>(workspaces)
+  useEffect(() => {
+    workspacesRef.current = workspaces
+  })
+
   // ---------------- 保存管线（防抖 / 在飞写盘 / 写入版本号收拢在 useSavePipeline） ----------------
   const savePipeline = useSavePipeline({
     getTab,
@@ -222,6 +209,41 @@ export default function App() {
     resumeAutoSave,
     restoreSuspendedPendingSave,
   } = savePipeline
+
+  // ---------------- 保存 / 另存为 / 弃改（收拢在 useSaveActions） ----------------
+  const { discardTabChanges, saveTabOrDraft, saveAsDraft, saveActive } = useSaveActions({
+    getTab,
+    findTabByPath,
+    updateTab,
+    activeTabIdRef,
+    contentRef,
+    lastSelectedDirRef,
+    workspacesRef,
+    cancelPendingSave,
+    saveTab,
+    showTabInEditor,
+    openPrompt,
+    setExpanded,
+    removeTab,
+    activateTab: (id) => activateTab(id),
+    refreshAll: (list) => refreshAll(list),
+    setError,
+  })
+
+  // ---------------- 关闭 / 退出结算（收拢在 useExitGuard） ----------------
+  const { settleAutoSave, handleCloseRequest, handleExitRequest } = useExitGuard({
+    openPrompt,
+    tabsRef,
+    getTab,
+    activeTabIdRef,
+    suspendAutoSave,
+    resumeAutoSave,
+    restoreSuspendedPendingSave,
+    scheduleSave,
+    discardTabChanges,
+    saveTabOrDraft,
+    requestClose: () => closeGuard.requestClose(),
+  })
 
   // ---------------- 关闭拦截 / 二次强退（窗口关闭事件收拢在 useCloseGuard） ----------------
   const closeGuard = useCloseGuard({ resolveClose: handleCloseRequest })
@@ -241,12 +263,6 @@ export default function App() {
     setPrompt(null)
     cb?.(choice)
   }
-
-  // 监听回调只在挂载时订阅一次，用 ref 读取最新状态，避免闭包陈旧
-  const workspacesRef = useRef<Workspace[]>(workspaces)
-  useEffect(() => {
-    workspacesRef.current = workspaces
-  })
 
   // ---------------- 文件操作 / 外部变更 hooks ----------------
   const {
@@ -341,131 +357,29 @@ export default function App() {
   }
 
   // ==========================================================================
-  // 初始化 & 启动恢复
+  // 初始化 & 启动恢复（收拢在 useBootstrap）
   // ==========================================================================
-  useEffect(() => {
-    // 窗口初始是 hidden 的（Rust 端 .visible(false)），
-    // 三栏框架提交后立刻 show，再异步加载编辑器 chunk。
-    void getCurrentWindow().show()
-    const frame = window.requestAnimationFrame(() => setEditorMounted(true))
-    void loadInitial()
-    void bootstrapSession()
-    return () => {
-      window.cancelAnimationFrame(frame)
-      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
-    }
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  async function loadInitial() {
-    try {
-      const [ws, fontFamily, widthPct] = await Promise.all([
-        listWorkspaces(),
-        getEditorFontFamily(),
-        getEditorContentWidthPercent(),
-      ])
-      setWorkspaces(ws)
-      setEditorFontFamily(fontFamily)
-      setContentWidthPercent(widthPct ?? 70)
-
-      // 所有工作区目录树并行扫描 —— 避免逐个扫描导致目录树"一片一片冒出"的布局跳动
-      if (ws.length > 0) {
-        const nextEntries = await Promise.all(
-          ws.map(async (w) => {
-            try {
-              return [w.path, await scanDir(w.path)] as const
-            } catch {
-              return [w.path, [] as TreeNode[]] as const
-            }
-          }),
-        )
-        const next: Record<string, TreeNode[]> = Object.fromEntries(nextEntries)
-        setTrees(next)
-      }
-      setExpanded(new Set())
-    } catch (e) {
-      setError(errMsg(e))
-    }
-  }
-
-  /**
-   * 启动恢复：读 open_tabs + active_tab_path，逐个从磁盘读回内容。
-   * - 只恢复文件标签，草稿不恢复；文件已不存在的跳过并提示
-   * - 冷启动 / 单实例传入的待打开文件优先：已在列表里则只聚焦，不重复打开
-   */
-  async function bootstrapSession() {
-    if (bootstrappedRef.current) return
-    bootstrappedRef.current = true
-    try {
-      const pendingPath = await takePendingOpenFile()
-      let skipped = 0
-      try {
-        const snapshot = await getOpenTabs()
-        const restored = await restoreTabs(snapshot.tabs, snapshot.activeTabPath, readFile)
-        skipped = snapshot.skipped + restored.skipped
-        if (restored.tabs.length > 0) {
-          // S1：恢复期间用户可能已抢先打开标签，按规范路径去重后再合并；
-          // 是否已抢先操作必须在合并前判定，合并后的列表天然非空
-          const userActedFirst = tabsRef.current.length > 0 || activeTabIdRef.current !== null
-          const fresh = restored.tabs.filter((tab) => tab.path !== null && !findTabByPath(tab.path))
-          for (const tab of fresh) {
-            contentRef.current.set(tab.id, tab.lastSavedContent)
-          }
-          if (fresh.length > 0) {
-            commitTabs([...tabsRef.current, ...fresh])
-          }
-          // 用户已抢先操作则不劫持当前激活态
-          if (!userActedFirst) {
-            setActiveTabId(restored.activeId)
-          }
-        }
-      } catch {
-        // 配置不可读时按空会话启动
-      }
-      bootReadyRef.current = true
-      setBootReady(true)
-      if (skipped > 0) {
-        showNotice(`有 ${skipped} 个标签对应的文件已不存在或无法读取，未恢复`)
-      }
-      if (pendingPath && isSupportedOpenPath(pendingPath)) {
-        void openOrFocus(pendingPath)
-      }
-      // 恢复期间排队的打开请求（Ctrl+O / 拖拽 / 单实例）
-      const queued = pendingOpensRef.current
-      pendingOpensRef.current = []
-      for (const path of queued) {
-        void openOrFocus(path)
-      }
-    } catch (e) {
-      bootReadyRef.current = true
-      setBootReady(true)
-      setError(errMsg(e))
-    }
-  }
-
-  // 持久化标签列表：仅在「打开了什么 / 顺序 / 当前标签」变化时写配置，滚动位置等快照变化不触发
-  const persistKey = toOpenTabRecords(tabs, activeTabId)
-    .map((r) => `${r.active ? '*' : ''}${r.path}`)
-    .join('|')
-  useEffect(() => {
-    if (!bootReady) return
-    const active = getTab(activeTabIdRef.current)
-    void setOpenTabs(
-      toOpenTabRecords(tabsRef.current, activeTabIdRef.current),
-      active?.path ?? null,
-    ).catch(() => {})
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [bootReady, persistKey])
-
-  // 已打开文件的路径集合（排序去重后拼成稳定 key）：
-  // 工作区内文件已由工作区监听覆盖，工作区外打开的单文件需后端额外监听，否则外部修改无任何提示
-  const watchedFilesKey = [...new Set(tabs.map((t) => t.path).filter((p): p is string => p !== null))]
-    .sort()
-    .join('\n')
-  useEffect(() => {
-    if (!bootReady) return
-    void setWatchedFiles(watchedFilesKey === '' ? [] : watchedFilesKey.split('\n')).catch(() => {})
-  }, [bootReady, watchedFilesKey])
+  const { bootReadyRef, pendingOpensRef } = useBootstrap({
+    setWorkspaces,
+    setTrees,
+    setExpanded,
+    setEditorFontFamily,
+    setContentWidthPercent,
+    setError,
+    setEditorMounted,
+    tabs,
+    activeTabId,
+    tabsRef,
+    activeTabIdRef,
+    contentRef,
+    commitTabs,
+    setActiveTabId,
+    findTabByPath,
+    getTab,
+    showNotice,
+    openOrFocus,
+    noticeTimerRef,
+  })
 
   /** 关闭所有满足条件的标签；dirty 标签先确认，返回是否真的执行了关闭（未命中视为 true） */
   async function forceCloseTabs(
@@ -726,134 +640,6 @@ export default function App() {
     })
   }
 
-  /** 放弃未保存更改：正文回退到最后一次落盘（或初始读入）的版本 */
-  function discardTabChanges(tabId: string) {
-    const tab = getTab(tabId)
-    if (!tab) return
-    cancelPendingSave(tabId)
-    contentRef.current.set(tabId, tab.lastSavedContent)
-    updateTab(tabId, { dirty: false })
-    // 若该标签随后仍是当前标签（没有切走 / 关闭），把编辑器内容一并回退。
-    // force：编辑器里还显示着被放弃的正文，必须强制重新载入最后落盘版本
-    window.setTimeout(() => {
-      if (activeTabIdRef.current === tabId) showTabInEditor(getTab(tabId), { force: true })
-    }, 0)
-  }
-
-  // ==========================================================================
-  // 保存逻辑（防抖 / 写盘细节在 useSavePipeline）
-  // ==========================================================================
-  async function saveTabOrDraft(tabId: string): Promise<boolean> {
-    const tab = getTab(tabId)
-    if (!tab) return false
-    if (tab.path === null) return saveAsDraft(tabId)
-    if (tab.unsupportedReason !== null) {
-      // 受保护标签：存在无法解析的内容，继续覆盖保存会改写或丢失相关内容，必须由用户明确确认
-      const choice = await openPrompt(
-        '覆盖保存？',
-        `「${tab.title}」${tab.unsupportedReason}。\n存在无法解析的内容，继续覆盖保存会改写或丢失相关内容；也可以「另存为」副本，保留原文件不动。`,
-        { confirmLabel: '覆盖保存', extraLabel: '另存为…', danger: true },
-      )
-      if (choice === 'cancel') return false
-      if (choice === 'extra') return saveAsDraft(tabId)
-    }
-    return saveTab(tabId, { force: true })
-  }
-
-  /**
-   * 另存为：弹出系统对话框，确定后写盘，该标签转为（或指向）新文件。
-   * 草稿标签与写盘保护中的文件标签共用；原文件不会被改动。
-   */
-  async function saveAsDraft(tabId: string): Promise<boolean> {
-    const tab = getTab(tabId)
-    if (!tab) return false
-    const md = contentRef.current.get(tabId) ?? ''
-    const defaultPath =
-      tab.path ??
-      (lastSelectedDirRef.current ? `${lastSelectedDirRef.current}\\未命名.md` : undefined)
-    const target = await save({
-      title: '另存为',
-      defaultPath,
-      filters: [
-        { name: 'Markdown', extensions: ['md'] },
-        { name: '所有文件', extensions: ['*'] },
-      ],
-    })
-    if (target === null) return false // 用户取消
-    const finalPath = target.toLowerCase().endsWith('.md') ? target : `${target}.md`
-    try {
-      // 保存对话框自带的覆盖确认只覆盖用户键入的原名；补上 .md 后是否撞上已有文件需要自行确认。
-      // 写盘保护中的标签连「另存为回原文件」也必须确认：此时写入的是被清洗过的内容，等同于覆盖保存
-      const isSelf = tab.path !== null && samePath(tab.path, finalPath)
-      if ((!isSelf || tab.unsupportedReason !== null) && (await pathExists(finalPath))) {
-        const choice = await openPrompt(
-          '覆盖已有文件？',
-          `「${fileNameOf(finalPath)}」已经存在，另存为将覆盖该文件，且无法撤销。`,
-          { confirmLabel: '覆盖', danger: true },
-        )
-        if (choice !== 'confirm') return false
-      }
-      // G3：目标文件已在另一个标签打开且该标签有未保存修改，覆盖会丢掉其内存修改，必须先确认
-      const existing = findTabByPath(finalPath)
-      if (existing && existing.id !== tabId && existing.dirty) {
-        const choice = await openPrompt(
-          '覆盖未保存的标签？',
-          `「${existing.title}」已在另一个标签打开且包含未保存修改，另存为会覆盖这些修改。`,
-          { confirmLabel: '覆盖', danger: true },
-        )
-        if (choice !== 'confirm') return false
-      }
-      await writeFile(finalPath, restoreSourceFormat(md, tab))
-      lastSelectedDirRef.current = dirOf(finalPath)
-      setExpanded((prev) => {
-        const next = new Set(prev)
-        const dir = dirOf(finalPath)
-        if (dir) next.add(dir)
-        return next
-      })
-      // 目标文件已在另一个标签打开：写入那个标签，当前标签直接关闭
-      if (existing && existing.id !== tabId) {
-        contentRef.current.set(existing.id, md)
-        updateTab(existing.id, {
-          lastSavedContent: md,
-          dirty: false,
-          unsupportedReason: null,
-        })
-        if (!getTab(tabId)) return true
-        cancelPendingSave(tabId)
-        contentRef.current.set(tabId, tab.lastSavedContent)
-        updateTab(tabId, { dirty: false })
-        removeTab(tabId)
-        void activateTab(existing.id)
-        await refreshAll(workspacesRef.current)
-        return true
-      }
-      if (!getTab(tabId)) return true
-      contentRef.current.set(tabId, md)
-      cancelPendingSave(tabId)
-      updateTab(tabId, {
-        path: finalPath,
-        title: fileNameOf(finalPath),
-        lastSavedContent: md,
-        dirty: false,
-        // 写入的是当前编辑器内容，不再处于写盘保护（行尾风格沿用写盘时的设置）
-        unsupportedReason: null,
-      })
-      await refreshAll(workspacesRef.current)
-      return true
-    } catch (e) {
-      setError(errMsg(e))
-      return false
-    }
-  }
-
-  /** Ctrl+S：立即保存当前标签 */
-  async function saveActive() {
-    const id = activeTabIdRef.current
-    if (id === null) return
-    await saveTabOrDraft(id)
-  }
-
   // ==========================================================================
   // 编辑器回调
   // ==========================================================================
@@ -896,72 +682,6 @@ export default function App() {
     })
   }
 
-  // ==========================================================================
-  // 关闭 / 退出：无未保存内容直接退出，有则弹一次保存确认
-  // ==========================================================================
-  /**
-   * 结算一次「关闭确认」的自动保存暂停：
-   * 恢复自动保存；未放行时给仍在编辑的 dirty 文件标签重新排队（取消后不丢自动保存）。
-   */
-  function settleAutoSave(allowed: boolean): boolean {
-    resumeAutoSave()
-    restoreSuspendedPendingSave()
-    if (!allowed) {
-      const active = getTab(activeTabIdRef.current)
-      if (active && active.dirty && active.path !== null && active.unsupportedReason === null) {
-        scheduleSave(active.id)
-      }
-    }
-    return allowed
-  }
-
-  /**
-   * 关闭前的未保存汇总裁决（由 useCloseGuard 调用）：
-   * 返回 true 才继续销毁窗口；取消 / 保存被中止都返回 false，窗口与内容保持原样。
-   */
-  async function handleCloseRequest(): Promise<boolean> {
-    const unsaved = countUnsavedTabs(tabsRef.current)
-    if (unsaved === 0) return true
-    const hasDraft = tabsRef.current.some((tab) => tab.dirty && tab.path === null)
-    // 暂停自动保存的生效区间必须覆盖「确认框显示 → 用户结算」整段：
-    // 因此 suspend 在弹窗之前，resume 只放在三个分支真正结算的位置（异常时兜底恢复）。
-    // 绝不能把 resume 放在「弹窗展示函数返回」处，否则确认框刚出现就恢复自动保存，等于没暂停。
-    suspendAutoSave()
-    const settle = settleAutoSave
-    try {
-      const choice = await openPrompt(
-        '退出前保存更改？',
-        `有 ${unsaved} 个标签包含未保存的修改。${hasDraft ? '未保存的草稿将逐个弹出「另存为」。' : ''}确认期间已暂停自动保存。`,
-        { confirmLabel: '保存并退出', extraLabel: '不保存并退出', danger: true },
-      )
-      if (choice === 'cancel') {
-        // 取消：不写盘、窗口保留、dirty 保持
-        return settle(false)
-      }
-      if (choice === 'extra') {
-        // 不保存并退出：不写盘，直接丢弃内存修改
-        for (const tab of tabsRef.current.filter((t) => t.dirty)) {
-          if (getTab(tab.id)) discardTabChanges(tab.id)
-        }
-        return settle(true)
-      }
-      // 保存并退出：逐个落盘，任一保存失败 / 取消则留在应用
-      for (const tab of tabsRef.current.filter((t) => t.dirty)) {
-        if (!getTab(tab.id)) continue
-        if (!(await saveTabOrDraft(tab.id))) return settle(false)
-      }
-      return settle(true)
-    } catch {
-      // 裁决或落盘过程异常：按取消处理，恢复自动保存且不退出
-      return settle(false)
-    }
-  }
-
-  /** 后端关闭拦截（app:exit-requested）与前端 onCloseRequested 共用同一入口，内部去重 */
-  function handleExitRequest() {
-    void closeGuard.requestClose()
-  }
-
   // 挂载时订阅 Rust 端 emit 的事件（只订阅一次，经 actionsRef 调最新实现）
   useAppEvents({
     openOrFocus,
@@ -974,45 +694,20 @@ export default function App() {
   })
 
   // ==========================================================================
-  // 快捷键
+  // 快捷键（收拢在 useShortcuts）
   // ==========================================================================
-  /** 快捷键处理器每次渲染刷新到 ref，监听只注册一次，无需随任意 state 重绑 */
-  const shortcutActionsRef = useRef({ handleNewDraft, handleOpenFileDialog, saveActive })
-  /** 弹窗 / 外部变更提示开启时短路全局快捷键（M-13）；经 ref 读取最新值，避免闭包陈旧 */
-  const shortcutBlockedRef = useRef(false)
-  useEffect(() => {
-    shortcutActionsRef.current = { handleNewDraft, handleOpenFileDialog, saveActive }
-    shortcutBlockedRef.current =
-      dialog !== null ||
-      prompt !== null ||
-      externalPrompt !== null ||
-      settingsOpen ||
-      closeGuard.closePending ||
-      guard !== null ||
-      notice !== null
+  useShortcuts({
+    handleNewDraft,
+    handleOpenFileDialog,
+    saveActive,
+    dialog,
+    prompt,
+    externalPrompt,
+    settingsOpen,
+    closePending: closeGuard.closePending,
+    guard,
+    notice,
   })
-
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      // 长按不重复触发（G5）
-      if (e.repeat) return
-      if (!(e.ctrlKey || e.metaKey)) return
-      const key = e.key.toLowerCase()
-      if (key !== 'n' && key !== 'o' && key !== 's') return
-      // 必须先阻断 WebView2 的浏览器加速键（Ctrl+O 打开文件 / Ctrl+S 保存页面）：
-      // 若按弹窗状态提前 return，原生行为会漏出去
-      e.preventDefault()
-      // 任一模态（含外部变更提示）开启时不执行应用内动作；右键菜单不算模态，不拦截
-      if (shortcutBlockedRef.current) return
-      const actions = shortcutActionsRef.current
-      if (key === 'n') void actions.handleNewDraft()
-      else if (key === 'o') void actions.handleOpenFileDialog()
-      else void actions.saveActive()
-    }
-    // 捕获阶段注册：先于编辑器等内部处理器拿到按键，保证弹窗期间不产生任何副作用
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [])
 
   // ==========================================================================
   // TOC 点击跳转：在 ProseMirror 内查找对应 heading 的 DOM 并平滑滚动
