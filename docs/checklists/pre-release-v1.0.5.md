@@ -3,7 +3,7 @@
 > 版本：v1.0.5（由 `docs/checklists/pre-release.md` 模板复制并重置全部勾选与证据）
 > 用途：便携版 / 正式版发布前逐项勾选，每项必须留下「证据位置」。
 > 依据：`docs/workflow.md` §7 发布纪律（R3 门禁反向验证、R6 按代码核对）；A–E 五组门禁沿用 v1.0.0–v1.0.2 复盘结论（复盘原文未入库，结论已并入本清单与 `docs/workflow.md` §7）。
-> 状态：发布卡收尾（2026-12-19）——A/B/C/D/E/F 组已留证；annotated tag `v1.0.5` 随本次发布提交创建推送，GitHub Release 由用户手动创建（上传 zip）。
+> 状态：发布卡完成（2026-12-19）——A/B/C/D/E/F 组已留证；annotated tag `v1.0.5` 已创建推送；GitHub Release 由用户手动创建（上传 zip）。
 
 ## 0. 使用说明
 
@@ -71,7 +71,7 @@
 | :---: | --- | --- |
 | ☑ | 版本号一致（package.json / Cargo.toml / tauri.conf.json） | 六处均为 `1.0.5`：`package.json` L4、`package-lock.json` L3/L9、`src-tauri/Cargo.toml` L3、`src-tauri/Cargo.lock` L2032、`src-tauri/tauri.conf.json` L4、`README.md` L21（zip 名）；见 `docs/evidence/v1.0.5-verification.md` |
 | ☑ | 发布说明完整 | 版本卡 §8 / §9 已按代码证据回填（含 `40a812f` 交付证据与 §9.3 未执行项） |
-| ☐ | 标签指向正确提交 | 随本次发布提交创建 annotated tag `v1.0.5` 并推送（tag 信息见后续归档回填） |
+| ☑ | 标签指向正确提交 | `v1.0.5`（annotated，tag object `6de8249`）→ `a5ac4c2`；`git ls-remote origin refs/tags/v1.0.5` 与 `git log -n 1 v1.0.5` 复核 |
 | ☑ | 压缩包与校验值已生成 | exe：10,365,952 字节 / SHA256 `0E61405F1DCE5E1E106DA2CB59B791415C95B9D83DEA48F84BF253C20B3360BB`；zip：`.dev-data/MDPad-v1.0.5-win64-portable.zip` 3,389,771 字节 / SHA256 `E3A38E12498CD644FEAB1E4949ED6A1A54AFD1A3439BBFA671BD06C18E943319`（内含 `mdpad.exe` 单文件） |
 | ☑ | 已知问题已记录 | 版本卡 §9.1 已知边界 / §9.2 顺延项 / §9.3 发布卡未执行项 |
 | ☑ | 验收人与日期已记录 | 用户（C/D 组真机验收），2026-12-19 |
@@ -93,5 +93,6 @@
 - 验收人：用户（C 组开发环境验收、D 组便携隔离冒烟均于 2026-12-19 通过）
 - 验收日期：2026-12-19
 - 验收产物：`src-tauri/target/release/mdpad.exe` 10,365,952 字节（SHA256 `0E61405F1DCE5E1E106DA2CB59B791415C95B9D83DEA48F84BF253C20B3360BB`）；`.dev-data/MDPad-v1.0.5-win64-portable.zip` 3,389,771 字节（SHA256 `E3A38E12498CD644FEAB1E4949ED6A1A54AFD1A3439BBFA671BD06C18E943319`，内含 `mdpad.exe`）
+- 发布提交：`19ef962`（发布卡门禁与留证）→ `a5ac4c2`（发布归档；`main` 已推送 `origin/main`）；annotated tag `v1.0.5`（tag object `6de8249`）→ `a5ac4c2` 已推送
 - 检查证据：`logs/check-20261219-145717.log`、`logs/check-20261219-145945.log`、`logs/cargo-test-20261219-145800.log`；结论级摘要 `docs/evidence/v1.0.5-verification.md`
-- 备注：版本对齐、门禁与留证已提交并推送 `origin/main`；exe/zip 已生成，Tag 随本次发布提交创建推送，GitHub Release 由用户手动创建并上传 zip。
+- 备注：版本对齐、门禁与留证已提交并推送 `origin/main`；exe/zip 已生成；Tag 已推送；GitHub Release 由用户手动创建并上传 zip。
