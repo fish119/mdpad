@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import type { Editor } from '@tiptap/core'
 import type { ContextMenuState, Tab } from '../types'
@@ -86,8 +86,10 @@ export function useAppInteractions(deps: AppInteractionsDeps) {
     discardTabChanges,
     saveTabOrDraft,
     menu,
-    tocItems,
   } = deps
+
+  /** 当前挂在活实例上的 TOC update 监听，供实例重建 / 销毁时解绑 */
+  const tocUpdateRef = useRef<{ inst: Editor; handler: () => void } | null>(null)
 
   const { openPrompt, closePrompt, showNotice, persistWidth } = usePromptNotice({
     setNotice,
@@ -166,10 +168,20 @@ export function useAppInteractions(deps: AppInteractionsDeps) {
     setEditorReady(true)
     // 统一以 handle 上的活实例重扫，不信任回调参数里的实例
     rescanTocNow()
-    inst.on('update', () => {
+    // 解绑旧实例上的 update 监听：实例重建（含 StrictMode 双实例）时不累积
+    const prev = tocUpdateRef.current
+    if (prev) prev.inst.off('update', prev.handler)
+    const onUpdate = () => {
       // 每次 update 再扫一次（兜底）
       setTocItems(extractToc(inst))
+    }
+    inst.on('update', onUpdate)
+    // 实例销毁时解绑（Tiptap destroy() 先 emit('destroy') 再清理全部监听）
+    inst.on('destroy', () => {
+      inst.off('update', onUpdate)
+      if (tocUpdateRef.current?.handler === onUpdate) tocUpdateRef.current = null
     })
+    tocUpdateRef.current = { inst, handler: onUpdate }
     const initialTop = tab?.scrollTop ?? 0
     window.requestAnimationFrame(() => {
       const el = scrollRef.current
@@ -178,25 +190,29 @@ export function useAppInteractions(deps: AppInteractionsDeps) {
   }
 
   // ==========================================================================
-  // TOC 点击跳转：在 ProseMirror 内查找对应 heading 的 DOM 并平滑滚动
+  // TOC 点击跳转：按 id 中的 heading 文档位置（pos）在 ProseMirror 视图里精确定位 DOM 并平滑滚动
   // ==========================================================================
-  function handleTocJump(_id: string, level: number) {
-    if (!editorRef.current) return
-    const tiptapDom = document.querySelector('.mdp-editor .ProseMirror') as HTMLElement | null
-    if (!tiptapDom) return
-    const allHeadings = tiptapDom.querySelectorAll<HTMLHeadingElement>('h1, h2, h3, h4')
-    const idx = tocItems.findIndex((it) => it.level === level && it.id === _id)
-    if (idx >= 0 && allHeadings[idx]) {
-      const el = allHeadings[idx]
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      setActiveHeadingId(_id)
-      // 短暂高亮
-      el.style.transition = 'background 0.4s'
-      el.style.background = '#fef3c7'
-      window.setTimeout(() => {
-        el.style.background = ''
-      }, 600)
-    }
+  function handleTocJump(id: string, _level: number) {
+    const ed = editorRef.current?.getEditor()
+    if (!ed || ed.isDestroyed) return
+    // id 形如 h-<pos>-<encodeURIComponent(标题前 40 字)>，pos 为 heading 在文档中的位置
+    const match = /^h-(\d+)-(.+)$/.exec(id)
+    if (!match) return
+    const pos = Number(match[1])
+    const node = ed.state.doc.nodeAt(pos)
+    if (!node || node.type.name !== 'heading') return
+    // 文档已变化导致位置失效时放弃，避免跳到错误的标题
+    if (encodeURIComponent(node.textContent.trim().slice(0, 40)) !== match[2]) return
+    const el = ed.view.nodeDOM(pos)
+    if (!(el instanceof HTMLElement)) return
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setActiveHeadingId(id)
+    // 短暂高亮
+    el.style.transition = 'background 0.4s'
+    el.style.background = '#fef3c7'
+    window.setTimeout(() => {
+      el.style.background = ''
+    }, 600)
   }
 
   // ==========================================================================

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { NameDialogState } from '../types'
 
 export interface ShortcutsDeps {
@@ -17,54 +17,28 @@ export interface ShortcutsDeps {
 }
 
 export function useShortcuts(deps: ShortcutsDeps): void {
-  const depsRef = useRef(deps)
-  // 渲染后同步最新依赖（不在渲染期写 ref），事件回调读取时拿到的始终是最新实现
-  useEffect(() => {
-    depsRef.current = deps
-  })
-
   // ==========================================================================
   // 快捷键
   // ==========================================================================
-  /** 快捷键处理器每次渲染刷新到 ref，监听只注册一次，无需随任意 state 重绑 */
-  const shortcutActionsRef = useRef({
+  /** 快捷键动作在提交阶段刷新到 ref，监听只注册一次，无需随任意 state 重绑 */
+  const actionsRef = useRef({
     handleNewDraft: deps.handleNewDraft,
     handleOpenFileDialog: deps.handleOpenFileDialog,
     saveActive: deps.saveActive,
     openQuickOpen: deps.openQuickOpen,
   })
   /** 弹窗 / 外部变更提示开启时短路全局快捷键（M-13）；经 ref 读取最新值，避免闭包陈旧 */
-  const shortcutBlockedRef = useRef(false)
-  useEffect(() => {
-    const {
-      handleNewDraft,
-      handleOpenFileDialog,
-      saveActive,
-      openQuickOpen,
-      dialog,
-      prompt,
-      externalPrompt,
-      settingsOpen,
-      closePending,
-      guard,
-      notice,
-      quickOpen,
-    } = depsRef.current
-    shortcutActionsRef.current = {
-      handleNewDraft,
-      handleOpenFileDialog,
-      saveActive,
-      openQuickOpen,
+  const blockedRef = useRef(isBlocked(deps))
+  // 不在渲染期写 ref：改在 layout effect（提交阶段、浏览器派发下一事件前）同步最新动作与阻断状态。
+  // 相比 passive effect，消除了「模态在本次提交开启、effect 尚未运行而同帧按键漏过」的理论窗口。
+  useLayoutEffect(() => {
+    actionsRef.current = {
+      handleNewDraft: deps.handleNewDraft,
+      handleOpenFileDialog: deps.handleOpenFileDialog,
+      saveActive: deps.saveActive,
+      openQuickOpen: deps.openQuickOpen,
     }
-    shortcutBlockedRef.current =
-      dialog !== null ||
-      prompt !== null ||
-      externalPrompt !== null ||
-      settingsOpen ||
-      closePending ||
-      guard !== null ||
-      notice !== null ||
-      quickOpen
+    blockedRef.current = isBlocked(deps)
   })
 
   useEffect(() => {
@@ -78,8 +52,8 @@ export function useShortcuts(deps: ShortcutsDeps): void {
       // 若按弹窗状态提前 return，原生行为会漏出去
       e.preventDefault()
       // 任一模态（含外部变更提示）开启时不执行应用内动作；右键菜单不算模态，不拦截
-      if (shortcutBlockedRef.current) return
-      const actions = shortcutActionsRef.current
+      if (blockedRef.current) return
+      const actions = actionsRef.current
       if (key === 'n') void actions.handleNewDraft()
       else if (key === 'o' && e.shiftKey) actions.openQuickOpen()
       else if (key === 'o') void actions.handleOpenFileDialog()
@@ -89,4 +63,18 @@ export function useShortcuts(deps: ShortcutsDeps): void {
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
+}
+
+/** 任一模态（含外部变更提示、快开弹窗）开启时阻断全局快捷键；右键菜单不算模态 */
+function isBlocked(deps: ShortcutsDeps): boolean {
+  return (
+    deps.dialog !== null ||
+    deps.prompt !== null ||
+    deps.externalPrompt !== null ||
+    deps.settingsOpen ||
+    deps.closePending ||
+    deps.guard !== null ||
+    deps.notice !== null ||
+    deps.quickOpen
+  )
 }

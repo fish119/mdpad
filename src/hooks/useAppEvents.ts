@@ -22,23 +22,7 @@ export function useAppEvents(deps: AppEventsDeps): void {
     depsRef.current = deps
   })
 
-  // 挂载时订阅 Rust 端 emit 的事件（只订阅一次，经 actionsRef 调最新实现）
-  const actionsRef = useRef({
-    openOrFocus: deps.openOrFocus,
-    handleExternalFileChange: deps.handleExternalFileChange,
-    handlePathRemoved: deps.handlePathRemoved,
-    handleExitRequest: deps.handleExitRequest,
-  })
-  // C9：不在渲染期写 ref；渲染后由 effect 同步最新回调，供只订阅一次的事件监听读取
-  useEffect(() => {
-    actionsRef.current = {
-      openOrFocus: deps.openOrFocus,
-      handleExternalFileChange: deps.handleExternalFileChange,
-      handlePathRemoved: deps.handlePathRemoved,
-      handleExitRequest: deps.handleExitRequest,
-    }
-  })
-
+  // 挂载时订阅 Rust 端 emit 的事件（只订阅一次，经 depsRef 调最新实现）
   useEffect(() => {
     let treeTimer: number | null = null
     let unlistenTree: (() => void) | null = null
@@ -62,7 +46,7 @@ export function useAppEvents(deps: AppEventsDeps): void {
         return
       }
       unlistenRemoved = await listen<string>('fs://path-removed', (e) => {
-        if (!cancelled) void actionsRef.current.handlePathRemoved(e.payload)
+        if (!cancelled) void depsRef.current.handlePathRemoved(e.payload)
       })
       if (cancelled) {
         unlistenRemoved?.()
@@ -70,7 +54,7 @@ export function useAppEvents(deps: AppEventsDeps): void {
       }
       unlistenFile = await listen<string>('fs://file-changed', (e) => {
         if (cancelled) return
-        void actionsRef.current.handleExternalFileChange(e.payload)
+        void depsRef.current.handleExternalFileChange(e.payload)
       })
       if (cancelled) return
       unlistenOpen = await listen<string>('open-external-file', (e) => {
@@ -81,7 +65,7 @@ export function useAppEvents(deps: AppEventsDeps): void {
         return
       }
       unlistenExit = await listen('app:exit-requested', () => {
-        if (!cancelled) void actionsRef.current.handleExitRequest()
+        if (!cancelled) void depsRef.current.handleExitRequest()
       })
       if (cancelled) {
         unlistenExit?.()

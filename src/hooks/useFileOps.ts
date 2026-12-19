@@ -142,7 +142,7 @@ export function useFileOps(deps: FileOpsDeps): FileOpsApi {
         setDialog({ mode: 'rename', targetPath: m.path, initialName: m.name })
         break
       case 'delete':
-        await handleDelete(m.path)
+        await handleDelete(m.path, { confirmTrash: true })
         break
       case 'copy-path':
         try {
@@ -180,7 +180,7 @@ export function useFileOps(deps: FileOpsDeps): FileOpsApi {
       )
       if (choice !== 'confirm') return
     } else if (options?.confirmTrash) {
-      // 侧边栏 Del 快捷键：无未保存标签时也需一次回收站确认
+      // 侧边栏 Del 快捷键与右键菜单：无未保存标签时也需一次回收站确认
       const choice = await openPrompt(
         '移入回收站？',
         `确定将「${fileNameOf(path)}」移入 Windows 回收站吗？可在回收站中恢复。`,
