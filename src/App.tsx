@@ -34,6 +34,13 @@ import { TabBar } from './components/TabBar'
 import { StrongExitBar } from './components/StrongExitBar'
 import type { TiptapEditorHandle } from './components/TiptapEditor'
 import { TocPanel, extractToc, type TocItem } from './components/TocPanel'
+import { SaveGuardDialog } from './components/dialogs/SaveGuardDialog'
+import { PromptDialog } from './components/dialogs/PromptDialog'
+import { ExternalChangeDialog } from './components/dialogs/ExternalChangeDialog'
+import { NoticeToast } from './components/dialogs/NoticeToast'
+import { StatusBar } from './components/StatusBar'
+import { EmptyState } from './components/EmptyState'
+import type { ExternalPromptState, PromptChoice, PromptState, SaveGuardAction, SaveGuardState } from './components/dialogs/types'
 import type { Editor } from '@tiptap/core'
 import {
   closeTab as closeTabLogic,
@@ -61,22 +68,6 @@ import { useTabSwitch } from './hooks/useTabSwitch'
 const TiptapEditor = lazy(() =>
   import('./components/TiptapEditor').then((module) => ({ default: module.TiptapEditor })),
 )
-
-type SaveGuardAction = 'save' | 'discard' | 'cancel'
-
-/** 通用弹窗的按钮结果：extra 为「另存为」这类第三选项 */
-type PromptChoice = 'confirm' | 'extra' | 'cancel'
-
-interface PromptState {
-  title: string
-  message: string
-  /** 是否显示「取消」；为 false 时是只有一个按钮的提示 */
-  cancel: boolean
-  confirmLabel: string
-  extraLabel?: string
-  /** 确认按钮为破坏性操作时使用警示色 */
-  danger?: boolean
-}
 
 const LS_LEFT = 'mdpad.leftWidth'
 const LS_RIGHT = 'mdpad.rightWidth'
@@ -139,23 +130,6 @@ function ResizeBar({
       <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-slate-200 transition-colors group-hover:bg-sky-400" />
     </div>
   )
-}
-
-type SaveGuardState = {
-  /** 需要裁决的标签名 */
-  name: string
-  /** 弹窗标题；关闭标签与切换标签的语义不同，按场景传入 */
-  title?: string
-  /** 补充说明（例如「确认期间已暂停自动保存。」） */
-  note?: string
-  onResolve: (action: SaveGuardAction) => void
-} | null
-
-/** 当前标签被外部修改、且与未保存内容冲突时的提示 */
-interface ExternalPromptState {
-  tabId: string
-  path: string
-  newMd: string
 }
 
 export default function App() {
@@ -1520,50 +1494,11 @@ export default function App() {
           />
         ) : null}
 
-        {/* 极简状态条 */}
-        <div className="mdp-no-print flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-1.5 text-xs shrink-0">
-          {activeTab ? (
-            <>
-              <span
-                className={`inline-block h-2 w-2 shrink-0 rounded-full ${
-                  dirty ? 'bg-amber-400' : 'bg-emerald-500'
-                }`}
-                title={dirty ? '有未保存改动' : '已保存'}
-              />
-              <span className="font-medium text-slate-700 truncate">{displayName}</span>
-              {currentPath ? (
-                <span className="text-slate-400 truncate" title={fullPath}>
-                  · {fullPath}
-                </span>
-              ) : (
-                <span className="text-slate-400">· 草稿（未落盘，Ctrl+S 另存为）</span>
-              )}
-            </>
-          ) : (
-            <span className="text-slate-400">未打开文件</span>
-          )}
-          <span className="ml-auto shrink-0 text-[11px] text-slate-400">
-            Ctrl+O 打开 · Ctrl+S 保存 · Ctrl+N 新建
-          </span>
-          {currentFileOutsideWorkspace && currentPath ? (
-            <button
-              onClick={() => void handleAddCurrentDir()}
-              className="shrink-0 rounded border border-emerald-200 px-1.5 py-0.5 text-[11px] text-emerald-700 hover:bg-emerald-50"
-              title={`将 ${dirOf(currentPath)} 加入工作区`}
-            >
-              + 将所在目录加入工作区
-            </button>
-          ) : null}
-          {activeTabId ? (
-            <button
-              onClick={() => void handleCloseTab(activeTabId)}
-              className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-              title="关闭当前标签"
-            >
-              ×
-            </button>
-          ) : null}
-        </div>
+        <StatusBar
+          activeTab={activeTab} dirty={dirty} displayName={displayName} currentPath={currentPath} fullPath={fullPath}
+          activeTabId={activeTabId} currentFileOutsideWorkspace={currentFileOutsideWorkspace}
+          onAddCurrentDir={handleAddCurrentDir} onCloseTab={handleCloseTab}
+        />
 
         {/* 写盘保护提示：仅当解析降级 / 失败时暂停自动保存并说明原因 */}
         {activeTab?.unsupportedReason ? (
@@ -1617,40 +1552,7 @@ export default function App() {
                 />
               </Suspense>
             ) : (
-              <div className="flex flex-col items-center justify-center gap-4 py-[16vh] text-slate-400">
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                  className="h-12 w-12 text-slate-300"
-                >
-                  <path
-                    d="M6 3h8l4 4v14H6z"
-                    strokeLinejoin="round"
-                  />
-                  <path d="M14 3v4h4" strokeLinejoin="round" />
-                  <path d="M9 12h6M9 15.5h6" strokeLinecap="round" />
-                </svg>
-                <p className="text-sm">尚未打开任何文件</p>
-                <div className="flex gap-2 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => void handleOpenFileDialog()}
-                    className="rounded border border-slate-300 bg-white px-3 py-1.5 text-slate-600 hover:bg-slate-50"
-                  >
-                    打开文件 <kbd className="ml-1 text-[11px] text-slate-400">Ctrl+O</kbd>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleNewDraft()}
-                    className="rounded bg-emerald-500 px-3 py-1.5 font-medium text-white hover:bg-emerald-600"
-                  >
-                    新建草稿 <kbd className="ml-1 text-[11px] text-emerald-100">Ctrl+N</kbd>
-                  </button>
-                </div>
-              </div>
+              <EmptyState onOpenFile={handleOpenFileDialog} onNewDraft={handleNewDraft} />
             )}
           </div>
         </div>
@@ -1694,130 +1596,19 @@ export default function App() {
         />
       ) : null}
 
-      {/* ===================== 未保存保护弹窗 ===================== */}
-      {guard ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="w-[360px] rounded-lg bg-white p-5 shadow-2xl">
-            <h3 className="mb-2 text-sm font-semibold text-slate-800">
-              {guard.title ?? '保存未保存的更改？'}
-            </h3>
-            <p className="mb-5 text-xs text-slate-500">
-              「{guard.name}」有尚未保存的修改。{guard.note ?? ''}
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                autoFocus
-                className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
-                onClick={() => {
-                  const cb = guard.onResolve
-                  setGuard(null)
-                  cb('cancel')
-                }}
-              >
-                取消
-              </button>
-              <button
-                className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50"
-                onClick={() => {
-                  const cb = guard.onResolve
-                  setGuard(null)
-                  cb('discard')
-                }}
-              >
-                不保存
-              </button>
-              <button
-                className="rounded bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-600"
-                onClick={() => {
-                  const cb = guard.onResolve
-                  setGuard(null)
-                  cb('save')
-                }}
-              >
-                保存
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {guard ? <SaveGuardDialog guard={guard} onResolve={(action) => {
+        const cb = guard.onResolve
+        setGuard(null)
+        cb(action)
+      }} /> : null}
 
-      {/* ===================== 通用提示 / 确认弹窗 ===================== */}
-      {prompt ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="w-[400px] rounded-lg bg-white p-5 shadow-2xl">
-            <h3 className="mb-2 text-sm font-semibold text-slate-800">{prompt.title}</h3>
-            <p className="mb-5 text-xs leading-5 whitespace-pre-line text-slate-500">{prompt.message}</p>
-            <div className="flex justify-end gap-2">
-              {prompt.cancel ? (
-                <button
-                  autoFocus
-                  className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
-                  onClick={() => closePrompt('cancel')}
-                >
-                  取消
-                </button>
-              ) : null}
-              {prompt.extraLabel ? (
-                <button
-                  className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50"
-                  onClick={() => closePrompt('extra')}
-                >
-                  {prompt.extraLabel}
-                </button>
-              ) : null}
-              <button
-                autoFocus={!prompt.cancel}
-                className={`rounded px-3 py-1.5 text-xs font-medium text-white ${
-                  prompt.danger ? 'bg-amber-500 hover:bg-amber-600' : 'bg-emerald-500 hover:bg-emerald-600'
-                }`}
-                onClick={() => closePrompt('confirm')}
-              >
-                {prompt.confirmLabel}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {prompt ? <PromptDialog prompt={prompt} onClose={closePrompt} /> : null}
 
-      {/* ===================== 外部变更冲突提示 ===================== */}
       {externalPrompt ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="w-[380px] rounded-lg bg-white p-5 shadow-2xl">
-            <h3 className="mb-2 text-sm font-semibold text-slate-800">文件已被外部修改</h3>
-            <p className="mb-5 text-xs text-slate-500">
-              「{externalPromptTab?.title ?? fileNameOf(externalPrompt.path)}」已被其它程序修改，是否重新加载？
-              <br />
-              {externalPromptTab?.dirty
-                ? '重新加载将覆盖当前未保存的更改。'
-                : '将重新载入磁盘上的最新内容。'}
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
-                onClick={() => keepLocalChanges(externalPrompt.tabId)}
-              >
-                保留本地更改
-              </button>
-              <button
-                className="rounded bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-600"
-                onClick={() => void confirmReloadExternal()}
-              >
-                重新加载
-              </button>
-            </div>
-          </div>
-        </div>
+        <ExternalChangeDialog prompt={externalPrompt} tab={externalPromptTab} onKeepLocalChanges={keepLocalChanges} onReload={confirmReloadExternal} />
       ) : null}
 
-      {/* ===================== 轻提示 ===================== */}
-      {notice ? (
-        <div
-          role="status"
-          className="fixed bottom-6 left-1/2 z-40 -translate-x-1/2 rounded bg-slate-800 px-3 py-1.5 text-xs text-white shadow-lg"
-        >
-          {notice}
-        </div>
-      ) : null}
+      {notice ? <NoticeToast notice={notice} /> : null}
 
       {/* ===================== 二次强退逃生入口 ===================== */}
       {closeGuard.forceExitVisible ? (
