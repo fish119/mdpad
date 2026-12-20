@@ -62,7 +62,7 @@ pub struct TreeNode {
 }
 
 /// 与笔记无关、可安全跳过的目录名（.git 等隐藏目录已由「以 . 开头」规则覆盖）。
-const IGNORED_DIRS: &[&str] = &[
+pub(crate) const IGNORED_DIRS: &[&str] = &[
     "node_modules",
     "target",
     "dist",
@@ -696,7 +696,7 @@ pub fn delete_to_trash(path: String) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 /// 单文件读取上限：5MB。恰好 5MB 允许读取，超出 1 字节即拦截。
-const MAX_READ_FILE_SIZE: u64 = 5 * 1024 * 1024;
+pub(crate) const MAX_READ_FILE_SIZE: u64 = 5 * 1024 * 1024;
 
 #[tauri::command]
 pub fn read_file(path: String) -> Result<String, String> {

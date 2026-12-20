@@ -19,6 +19,7 @@ fn exit_app(window: WebviewWindow) -> Result<(), String> {
 mod external_file;
 mod fs;
 mod reveal;
+mod search;
 mod watcher;
 
 pub(crate) fn portable_data_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
@@ -72,6 +73,7 @@ pub fn run() {
             fs::set_editor_content_width_percent,
             fs::get_open_tabs,
             fs::set_open_tabs,
+            search::search_workspace_text,
             watcher::set_watched_files,
             exit_app,
         ])
