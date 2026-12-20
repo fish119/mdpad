@@ -4,6 +4,7 @@ import { Markdown } from '@tiptap/markdown'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
 import { ImagePlaceholder } from '../extensions/imagePlaceholder'
+import { TableInputRule } from '../extensions/tableInputRule'
 
 /**
  * 扩展配置严格对齐 Tiptap v3 官方 Markdown Demo 的组合方式：
@@ -33,4 +34,6 @@ export const extensions = [
   }),
   TaskList,
   TaskItem.configure({ nested: true }),
+  // 手敲 `| a | b |` 即时转表格（仅新段落触发，不碰粘贴与已有表格）
+  TableInputRule,
 ]
