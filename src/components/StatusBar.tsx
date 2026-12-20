@@ -1,5 +1,6 @@
 import type { Tab } from '../types'
 import { dirOf } from '../utils/tabs'
+import type { EditorStats } from '../hooks/useEditorStats'
 
 // ===================== 极简状态条 =====================
 export function StatusBar({
@@ -12,6 +13,7 @@ export function StatusBar({
   currentFileOutsideWorkspace,
   onAddCurrentDir,
   onCloseTab,
+  stats,
 }: {
   activeTab: Tab | null
   dirty: boolean
@@ -22,6 +24,7 @@ export function StatusBar({
   currentFileOutsideWorkspace: boolean
   onAddCurrentDir: () => void
   onCloseTab: (id: string) => void
+  stats: EditorStats | null
 }) {
   return (
     <div className="mdp-no-print flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-1.5 text-xs shrink-0">
@@ -46,7 +49,11 @@ export function StatusBar({
         <span className="text-slate-400">未打开文件</span>
       )}
       <span className="ml-auto shrink-0 text-[11px] text-slate-400">
-        Ctrl+O 打开 · Ctrl+S 保存 · Ctrl+N 新建
+        {stats
+          ? `字数 ${stats.words} · 字符数 ${stats.chars} · 行数 ${stats.lines} · ${
+              stats.selected > 0 ? `已选 ${stats.selected} 字` : `行 ${stats.line}，列 ${stats.column}`
+            }`
+          : null}
       </span>
       {currentFileOutsideWorkspace && currentPath ? (
         <button

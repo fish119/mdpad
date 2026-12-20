@@ -7,6 +7,7 @@ import { StatusBar } from './StatusBar'
 import { EmptyState } from './EmptyState'
 import type { TiptapEditorHandle } from './TiptapEditor'
 import type { PromptChoice, PromptState } from './dialogs/types'
+import { useEditorStats } from '../hooks/useEditorStats'
 
 export type EditorComponent = ComponentType<{
   ref?: Ref<TiptapEditorHandle>
@@ -71,6 +72,8 @@ export function EditorPane({
   handleOpenFileDialog,
   handleNewDraft,
 }: EditorPaneProps) {
+  const stats = useEditorStats({ editorRef, activeTabId, editorMounted })
+
   return (
     <main className="mdp-main flex min-w-0 flex-1 flex-col bg-stone-50">
       {tabs.length > 0 ? (
@@ -88,6 +91,7 @@ export function EditorPane({
         activeTab={activeTab} dirty={dirty} displayName={displayName} currentPath={currentPath} fullPath={fullPath}
         activeTabId={activeTabId} currentFileOutsideWorkspace={currentFileOutsideWorkspace}
         onAddCurrentDir={handleAddCurrentDir} onCloseTab={handleCloseTab}
+        stats={stats}
       />
 
       {/* 写盘保护提示：仅当解析降级 / 失败时暂停自动保存并说明原因 */}
