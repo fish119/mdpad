@@ -1,9 +1,11 @@
 import type { Dispatch, SetStateAction } from 'react'
-import type { ContextMenuState, NameDialogState, Tab, TreeNode } from '../types'
+import type { ContextMenuState, NameDialogState, Tab, TreeNode, Workspace } from '../types'
+import type { SearchHit } from '../api'
 import { ContextMenu } from './ContextMenu'
 import { NameDialog } from './NameDialog'
 import { SettingsDialog } from './SettingsDialog'
 import { QuickOpenDialog } from './QuickOpenDialog'
+import { SearchDialog } from './SearchDialog'
 import { StrongExitBar } from './StrongExitBar'
 import { SaveGuardDialog } from './dialogs/SaveGuardDialog'
 import { PromptDialog } from './dialogs/PromptDialog'
@@ -23,6 +25,10 @@ export interface AppOverlaysProps {
   setSettingsOpen: Dispatch<SetStateAction<boolean>>
   quickOpen: boolean
   setQuickOpen: Dispatch<SetStateAction<boolean>>
+  searchOpen: boolean
+  setSearchOpen: Dispatch<SetStateAction<boolean>>
+  workspaces: Workspace[]
+  onPickSearchHit: (hit: SearchHit, query: string) => void
   trees: Record<string, TreeNode[]>
   queueOpenFile: (path: string) => void
   editorFontFamily: string | null
@@ -52,6 +58,10 @@ export function AppOverlays({
   setSettingsOpen,
   quickOpen,
   setQuickOpen,
+  searchOpen,
+  setSearchOpen,
+  workspaces,
+  onPickSearchHit,
   trees,
   queueOpenFile,
   editorFontFamily,
@@ -107,6 +117,14 @@ export function AppOverlays({
           trees={trees}
           onOpen={queueOpenFile}
           onClose={() => setQuickOpen(false)}
+        />
+      ) : null}
+
+      {searchOpen ? (
+        <SearchDialog
+          workspaces={workspaces}
+          onPick={onPickSearchHit}
+          onClose={() => setSearchOpen(false)}
         />
       ) : null}
 

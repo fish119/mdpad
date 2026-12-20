@@ -60,6 +60,8 @@ export interface AppInteractionsDeps {
   editorReady: boolean
   menu: ContextMenuState | null
   tocItems: TocItem[]
+  /** 标签载入编辑器后的回调（转发给 useFileActions） */
+  onTabShown?: () => void
 }
 
 export function useAppInteractions(deps: AppInteractionsDeps) {

@@ -15,6 +15,7 @@ import { useExternalChanges } from './hooks/useExternalChanges'
 import { useBootstrap } from './hooks/useBootstrap'
 import { useAppEvents } from './hooks/useAppEvents'
 import { useShortcuts } from './hooks/useShortcuts'
+import { useSearchReveal } from './hooks/useSearchReveal'
 
 // 编辑器依赖最重，拆成独立 chunk；先显示三栏框架，再异步挂载编辑器。
 const TiptapEditor = lazy(() =>
@@ -57,6 +58,8 @@ export default function App() {
     settingsOpen,
     quickOpen,
     setQuickOpen,
+    searchOpen,
+    setSearchOpen,
     setEditorFontFamily,
     setContentWidthPercent,
     lastSelectedDirRef,
@@ -70,6 +73,15 @@ export default function App() {
 
   // ---------------- 编辑器 / 保存相关 ref ----------------
   const editorRef = useRef<TiptapEditorHandle | null>(null)
+
+  // 全局搜索命中定位：目标标签载入后由 useFileActions 的布局 effect 末尾回调消费待定位项
+  const { revealSearchHit, consumePendingReveal } = useSearchReveal({
+    editorRef,
+    activeTabIdRef,
+    loadedTabIdRef,
+    contentRef,
+    findTabByPath,
+  })
 
   // 交互实现收拢在 useAppInteractions（在其它 hooks 之后调用），
   // 先以 ref 转发，供之前的 hooks 在事件 / 副作用中调用当前渲染的实现。
@@ -236,6 +248,7 @@ export default function App() {
     handleOpenFileDialog,
     saveActive,
     openQuickOpen: () => setQuickOpen(true),
+    openSearch: () => setSearchOpen(true),
     dialog,
     prompt,
     externalPrompt,
@@ -244,6 +257,7 @@ export default function App() {
     guard,
     notice,
     quickOpen,
+    searchOpen,
   })
 
   const interactions = useAppInteractions({
@@ -256,6 +270,7 @@ export default function App() {
     ...tabSwitch,
     ...bootstrap,
     editorRef,
+    onTabShown: consumePendingReveal,
   })
   useEffect(() => {
     actionsRef.current = interactions
@@ -276,6 +291,7 @@ export default function App() {
       closeGuard={closeGuard}
       TiptapEditor={TiptapEditor}
       editorRef={editorRef}
+      onPickSearchHit={(hit, query) => revealSearchHit(hit.path, hit.line, query, openOrFocus)}
     />
   )
 }

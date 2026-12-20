@@ -26,6 +26,7 @@ import { isUnder } from '../utils/tabs'
 import { LS_LEFT, LS_RIGHT } from '../utils/layout'
 import type { CloseGuardApi } from '../hooks/useCloseGuard'
 import type { ExternalPromptState } from '../hooks/useExternalChanges'
+import type { SearchHit } from '../api'
 
 export interface AppLayoutProps {
   // ---------------- 状态 ----------------
@@ -47,6 +48,9 @@ export interface AppLayoutProps {
   setSettingsOpen: Dispatch<SetStateAction<boolean>>
   quickOpen: boolean
   setQuickOpen: Dispatch<SetStateAction<boolean>>
+  searchOpen: boolean
+  setSearchOpen: Dispatch<SetStateAction<boolean>>
+  onPickSearchHit: (hit: SearchHit, query: string) => void
   leftWidth: number
   setLeftWidth: Dispatch<SetStateAction<number>>
   rightWidth: number
@@ -114,6 +118,9 @@ export function AppLayout({
   setSettingsOpen,
   quickOpen,
   setQuickOpen,
+  searchOpen,
+  setSearchOpen,
+  onPickSearchHit,
   leftWidth,
   setLeftWidth,
   rightWidth,
@@ -173,6 +180,7 @@ export function AppLayout({
     externalPrompt === null &&
     !settingsOpen &&
     !quickOpen &&
+    !searchOpen &&
     !closeGuard.closePending &&
     guard === null &&
     menu === null
@@ -282,6 +290,10 @@ export function AppLayout({
         closeGuard={closeGuard}
         quickOpen={quickOpen}
         setQuickOpen={setQuickOpen}
+        searchOpen={searchOpen}
+        setSearchOpen={setSearchOpen}
+        workspaces={workspaces}
+        onPickSearchHit={onPickSearchHit}
         trees={trees}
         queueOpenFile={queueOpenFile}
       />

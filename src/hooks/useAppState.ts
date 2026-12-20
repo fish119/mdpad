@@ -35,6 +35,8 @@ export function useAppState() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   /** 快捷打开（Ctrl+Shift+O）弹窗开关 */
   const [quickOpen, setQuickOpen] = useState(false)
+  /** 全局搜索（Ctrl+Shift+F）弹窗开关 */
+  const [searchOpen, setSearchOpen] = useState(false)
   /** 左栏宽度（px），localStorage 持久化 */
   const [leftWidth, setLeftWidth] = useState(() => readStoredInt(LS_LEFT, DEFAULT_LEFT))
   /** 右栏宽度（px），localStorage 持久化 */
@@ -94,6 +96,8 @@ export function useAppState() {
     setSettingsOpen,
     quickOpen,
     setQuickOpen,
+    searchOpen,
+    setSearchOpen,
     leftWidth,
     setLeftWidth,
     rightWidth,

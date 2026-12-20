@@ -57,3 +57,10 @@ export interface Tab {
   /** 原文是否以换行结尾 */
   trailingNewline: boolean
 }
+
+/** 搜索结果定位待执行项：目标标签尚未激活 / 载入时暂存，标签载入后消费 */
+export interface PendingSearchReveal {
+  path: string
+  line: number
+  query: string
+}

@@ -6,6 +6,7 @@ export interface ShortcutsDeps {
   handleOpenFileDialog: () => Promise<void>
   saveActive: () => Promise<void>
   openQuickOpen: () => void
+  openSearch: () => void
   dialog: NameDialogState | null
   prompt: object | null
   externalPrompt: object | null
@@ -14,6 +15,7 @@ export interface ShortcutsDeps {
   guard: object | null
   notice: string | null
   quickOpen: boolean
+  searchOpen: boolean
 }
 
 export function useShortcuts(deps: ShortcutsDeps): void {
@@ -26,6 +28,7 @@ export function useShortcuts(deps: ShortcutsDeps): void {
     handleOpenFileDialog: deps.handleOpenFileDialog,
     saveActive: deps.saveActive,
     openQuickOpen: deps.openQuickOpen,
+    openSearch: deps.openSearch,
   })
   /** 弹窗 / 外部变更提示开启时短路全局快捷键（M-13）；经 ref 读取最新值，避免闭包陈旧 */
   const blockedRef = useRef(isBlocked(deps))
@@ -37,6 +40,7 @@ export function useShortcuts(deps: ShortcutsDeps): void {
       handleOpenFileDialog: deps.handleOpenFileDialog,
       saveActive: deps.saveActive,
       openQuickOpen: deps.openQuickOpen,
+      openSearch: deps.openSearch,
     }
     blockedRef.current = isBlocked(deps)
   })
@@ -47,7 +51,15 @@ export function useShortcuts(deps: ShortcutsDeps): void {
       if (e.repeat) return
       if (!(e.ctrlKey || e.metaKey)) return
       const key = e.key.toLowerCase()
-      if (key !== 'n' && key !== 'o' && key !== 's') return
+      if (key !== 'n' && key !== 'o' && key !== 's' && key !== 'f') return
+      // Ctrl+F 不带 Shift 不拦截；Ctrl+Shift+F 同样必须先阻断 WebView2 默认行为再判断模态
+      if (key === 'f') {
+        if (!e.shiftKey) return
+        e.preventDefault()
+        if (blockedRef.current) return
+        actionsRef.current.openSearch()
+        return
+      }
       // 必须先阻断 WebView2 的浏览器加速键（Ctrl+O 打开文件 / Ctrl+S 保存页面）：
       // 若按弹窗状态提前 return，原生行为会漏出去
       e.preventDefault()
@@ -65,7 +77,7 @@ export function useShortcuts(deps: ShortcutsDeps): void {
   }, [])
 }
 
-/** 任一模态（含外部变更提示、快开弹窗）开启时阻断全局快捷键；右键菜单不算模态 */
+/** 任一模态（含外部变更提示、快开 / 搜索弹窗）开启时阻断全局快捷键；右键菜单不算模态 */
 function isBlocked(deps: ShortcutsDeps): boolean {
   return (
     deps.dialog !== null ||
@@ -75,6 +87,7 @@ function isBlocked(deps: ShortcutsDeps): boolean {
     deps.closePending ||
     deps.guard !== null ||
     deps.notice !== null ||
-    deps.quickOpen
+    deps.quickOpen ||
+    deps.searchOpen
   )
 }

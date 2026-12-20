@@ -10,6 +10,7 @@ interface Actions {
   handleOpenFileDialog: () => Promise<void>
   saveActive: () => Promise<void>
   openQuickOpen: () => void
+  openSearch: () => void
 }
 
 function createActions(): Actions {
@@ -18,6 +19,7 @@ function createActions(): Actions {
     handleOpenFileDialog: vi.fn(async () => {}),
     saveActive: vi.fn(async () => {}),
     openQuickOpen: vi.fn(),
+    openSearch: vi.fn(),
   }
 }
 
@@ -32,6 +34,7 @@ function createDeps(actions: Actions, overrides: Partial<ShortcutsDeps> = {}): S
     guard: null,
     notice: null,
     quickOpen: false,
+    searchOpen: false,
     ...overrides,
   }
 }
@@ -121,6 +124,14 @@ describe('useShortcuts 快捷键分流与阻断', () => {
     expect(actions.handleNewDraft).toHaveBeenCalledTimes(1)
     expect(newEvent.defaultPrevented).toBe(true)
 
+    // Ctrl+Shift+F：先阻止默认行为再打开搜索；不带 Shift 的 Ctrl+F 不拦截
+    const searchEvent = dispatchKey('F', { shiftKey: true })
+    expect(actions.openSearch).toHaveBeenCalledTimes(1)
+    expect(searchEvent.defaultPrevented).toBe(true)
+    const findEvent = dispatchKey('f')
+    expect(findEvent.defaultPrevented).toBe(false)
+    expect(actions.openSearch).toHaveBeenCalledTimes(1)
+
     // 长按 repeat 不重复触发
     dispatchKey('s', { repeat: true })
     expect(actions.saveActive).toHaveBeenCalledTimes(1)
@@ -143,6 +154,7 @@ describe('useShortcuts 快捷键分流与阻断', () => {
       { guard: {} },
       { notice: '提示' },
       { quickOpen: true },
+      { searchOpen: true },
     ]
     for (const override of cases) {
       const actions = createActions()
@@ -157,6 +169,7 @@ describe('useShortcuts 快捷键分流与阻断', () => {
         ['o', {}],
         ['o', { shiftKey: true }],
         ['s', {}],
+        ['f', { shiftKey: true }],
       ] as [string, KeyboardEventInit][]) {
         const event = dispatchKey(key, init)
         expect(event.defaultPrevented).toBe(true)
@@ -165,6 +178,7 @@ describe('useShortcuts 快捷键分流与阻断', () => {
       expect(actions.handleOpenFileDialog).not.toHaveBeenCalled()
       expect(actions.openQuickOpen).not.toHaveBeenCalled()
       expect(actions.saveActive).not.toHaveBeenCalled()
+      expect(actions.openSearch).not.toHaveBeenCalled()
       await act(async () => {
         localRoot.unmount()
       })

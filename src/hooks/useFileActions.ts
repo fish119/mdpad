@@ -45,6 +45,8 @@ export interface FileActionsDeps {
     options?: Partial<PromptState>,
   ) => Promise<PromptChoice>
   showNotice: (text: string) => void
+  /** 标签载入编辑器后的回调（如消费搜索定位待执行项） */
+  onTabShown?: () => void
   // ---------------- UI ----------------
   editorReady: boolean
 }
@@ -72,6 +74,7 @@ export function useFileActions(deps: FileActionsDeps) {
     activateTab,
     openPrompt,
     showNotice,
+    onTabShown,
     editorReady,
   } = deps
 
@@ -183,6 +186,7 @@ export function useFileActions(deps: FileActionsDeps) {
   useLayoutEffect(() => {
     if (!editorReady) return
     showTabInEditor(getTab(activeTabIdRef.current))
+    onTabShown?.()
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTabId, editorReady])
 
