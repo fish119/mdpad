@@ -38,7 +38,8 @@
 ### 6. 工作流与文档基线
 
 - 文档基线：`docs/workflow.md`、`docs/requirements/`（inbox / todo / non-goals）、当前版本卡 `docs/releases/v<版本>.md`。
-- 不做 / 顺延唯一来源：`docs/requirements/non-goals.md`；todo、版本卡、审查报告不得罗列此类清单。
+- **只留决策，不留过程**：拍板、裁决、验收结论写进版本卡；实现过程、审查核对、门禁输出由 Git 历史与 `logs/` 承担。不建审查报告、证据摘要、交接文档、复盘、设计稿、发布清单实例等过程文档。
+- 不做 / 顺延唯一来源：`docs/requirements/non-goals.md`；todo、版本卡不得罗列此类清单。
 - 按 `docs/workflow.md` §0 分流轻 / 重车道；自动编排模式细则见 workflow §0.1。
 - 用户对所有审查结论有最终【必改 / 豁免 / 降级】裁决权。
 
@@ -58,4 +59,4 @@
 
 - 真机 / 界面验收一律用户手工；严禁自动化 UI 操作 / 截图比对。
 - read 超约 200 行按大文件处理（grep 定位后分段读）；git log 加 `-n --oneline`，git diff 先 `--stat`。
-- 同一会话推进超 10 轮未收尾，先写交接文档再新开会话。
+- 同一会话推进超 10 轮未收尾，先把进度回填版本卡任务表再新开会话。
