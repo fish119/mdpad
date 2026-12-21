@@ -2,12 +2,114 @@
 @import './styles/editor.css';
 @import './styles/scrollprint.css';
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
+  /* 语义令牌（Fluent light） */
+  --surface: #F3F4F8;
+  --surface-lowest: #FFFFFF;
+  --surface-low: #ECEEF4;
+  --surface-container: #E4E7EF;
+  --surface-high: #DCE0EA;
+  --fg: #1A1C20;
+  --fg-muted: #525866;
+  --line: #D5DAE4;
+  --line-strong: #727781;
+  --primary: #003C6A;
+  --on-primary: #FFFFFF;
+  --primary-container: #DCE9F9;
+  --on-primary-container: #002B4D;
+  --secondary: #4D6078;
+
+  /* 状态色（Fluent light） */
+  --success: #107C10;
+  --warning: #9D5D00;
+  --danger: #C42B1C;
+  --danger-solid: #C42B1C;
+  --scrim: rgb(0 0 0 / 0.4);
+
+  /* 代码块 */
+  --code-block-bg: #f6f8fa;
+  --code-block-fg: #24292e;
+
   font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+.dark {
+  /* 语义令牌（Fluent dark） */
+  --surface: #272C36;
+  --surface-lowest: #2E3440;
+  --surface-low: #3B4252;
+  --surface-container: #434C5E;
+  --surface-high: #4C566A;
+  --fg: #D5DEE8;
+  --fg-muted: #9AA5B4;
+  --line: #3D4554;
+  --line-strong: #6E7787;
+  --primary: #7EB3E6;
+  --on-primary: #141A22;
+  --primary-container: #33465D;
+  --on-primary-container: #D5DEE8;
+  --secondary: #8E9BAE;
+
+  /* 状态色（Fluent dark） */
+  --success: #6BCB6B;
+  --warning: #F5C26B;
+  --danger: #FF99A4;
+  --danger-solid: #C42B1C;
+  --scrim: rgb(0 0 0 / 0.6);
+
+  /* 代码块 */
+  --code-block-bg: #0d1117;
+  --code-block-fg: #c9d1d9;
+}
+
+@theme inline {
+  /* 颜色令牌 → bg-surface / text-fg / border-line 等工具类 */
+  --color-surface: var(--surface);
+  --color-surface-lowest: var(--surface-lowest);
+  --color-surface-low: var(--surface-low);
+  --color-surface-container: var(--surface-container);
+  --color-surface-high: var(--surface-high);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
+  --color-primary-container: var(--primary-container);
+  --color-on-primary-container: var(--on-primary-container);
+  --color-secondary: var(--secondary);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-danger-solid: var(--danger-solid);
+  --color-scrim: var(--scrim);
+
+  /* 圆角 */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+
+  /* 间距 */
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 12px;
+  --spacing-gutter-lg: 16px;
+  --spacing-gutter-xl: 24px;
+  --spacing-section: 32px;
+  --spacing-page-margin: 40px;
+
+  /* 动效 */
+  --transition-duration-state: 90ms;
+  --transition-duration-enter: 160ms;
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 body {

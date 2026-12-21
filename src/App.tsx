@@ -213,6 +213,7 @@ export default function App() {
     setExpanded,
     setEditorFontFamily,
     setContentWidthPercent,
+    setThemeMode: state.setThemeMode,
     setError,
     setEditorMounted,
     tabs,

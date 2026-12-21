@@ -9,6 +9,8 @@ import type {
 import type { TocItem } from '../components/TocPanel'
 import { readStoredInt } from '../utils/safeStorage'
 import { DEFAULT_LEFT, DEFAULT_RIGHT, LS_LEFT, LS_RIGHT } from '../utils/layout'
+import type { ThemeMode } from '../api'
+import { useTheme } from './useTheme'
 
 /**
  * App 的界面状态与 ref 收拢：状态声明本身纯搬移自 App，
@@ -32,6 +34,9 @@ export function useAppState() {
   const [prompt, setPrompt] = useState<PromptState | null>(null)
   /** 编辑器正文字体；null 表示使用系统默认字体 */
   const [editorFontFamily, setEditorFontFamily] = useState<string | null>(null)
+  /** 主题偏好：启动时由 Rust 配置读出，默认跟随系统 */
+  const [themeMode, setThemeMode] = useState<ThemeMode>('system')
+  useTheme(themeMode)
   const [settingsOpen, setSettingsOpen] = useState(false)
   /** 快捷打开（Ctrl+Shift+O）弹窗开关 */
   const [quickOpen, setQuickOpen] = useState(false)
@@ -92,6 +97,8 @@ export function useAppState() {
     setPrompt,
     editorFontFamily,
     setEditorFontFamily,
+    themeMode,
+    setThemeMode,
     settingsOpen,
     setSettingsOpen,
     quickOpen,

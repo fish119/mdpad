@@ -6,6 +6,7 @@ import {
   getEditorContentWidthPercent,
   getEditorFontFamily,
   getOpenTabs,
+  getThemeMode,
   listWorkspaces,
   readFile,
   scanDir,
@@ -13,8 +14,10 @@ import {
   setWatchedFiles,
   takePendingOpenFile,
 } from '../api'
+import type { ThemeMode } from '../api'
 import type { Tab, TreeNode, Workspace } from '../types'
 import { isSupportedOpenPath, restoreTabs, toOpenTabRecords } from '../utils/tabs'
+import { applyTheme, resolveTheme, systemPrefersDark } from '../utils/theme'
 
 export interface BootstrapDeps {
   setWorkspaces: Dispatch<SetStateAction<Workspace[]>>
@@ -22,6 +25,7 @@ export interface BootstrapDeps {
   setExpanded: Dispatch<SetStateAction<Set<string>>>
   setEditorFontFamily: Dispatch<SetStateAction<string | null>>
   setContentWidthPercent: Dispatch<SetStateAction<number>>
+  setThemeMode: Dispatch<SetStateAction<ThemeMode>>
   setError: Dispatch<SetStateAction<string | null>>
   setEditorMounted: Dispatch<SetStateAction<boolean>>
   tabs: Tab[]
@@ -64,9 +68,8 @@ export function useBootstrap(deps: BootstrapDeps): BootstrapApi {
   // ==========================================================================
   useEffect(() => {
     const { setEditorMounted, noticeTimerRef } = depsRef.current
-    // 窗口初始是 hidden 的（Rust 端 .visible(false)），
-    // 三栏框架提交后立刻 show，再异步加载编辑器 chunk。
-    void getCurrentWindow().show()
+    // 窗口初始是 hidden 的（Rust 端 .visible(false)）；
+    // show() 在 loadInitial 读完主题与字体、宽度配置后调用，避免先以错误主题显示。
     const frame = window.requestAnimationFrame(() => setEditorMounted(true))
     void loadInitial()
     void bootstrapSession()
@@ -78,19 +81,45 @@ export function useBootstrap(deps: BootstrapDeps): BootstrapApi {
   }, [])
 
   async function loadInitial() {
-    const { setWorkspaces, setEditorFontFamily, setContentWidthPercent, setTrees, setExpanded, setError } =
-      depsRef.current
-    try {
-      const [ws, fontFamily, widthPct] = await Promise.all([
-        listWorkspaces(),
-        getEditorFontFamily(),
-        getEditorContentWidthPercent(),
-      ])
-      setWorkspaces(ws)
-      setEditorFontFamily(fontFamily)
-      setContentWidthPercent(widthPct ?? 70)
+    const {
+      setWorkspaces,
+      setEditorFontFamily,
+      setContentWidthPercent,
+      setThemeMode,
+      setTrees,
+      setExpanded,
+      setError,
+    } = depsRef.current
+    const workspacesPromise = listWorkspaces().then(
+      (ws) => ({ ws, error: null as unknown }),
+      (error: unknown) => ({ ws: [] as Workspace[], error }),
+    )
+    const [themeResult, fontResult, widthResult] = await Promise.allSettled([
+      getThemeMode(),
+      getEditorFontFamily(),
+      getEditorContentWidthPercent(),
+    ])
 
-      // 所有工作区目录树并行扫描 —— 避免逐个扫描导致目录树"一片一片冒出"的布局跳动
+    // 主题、字体、宽度三项都结束后再应用到界面并 show()；任一读取失败仍然继续
+    const mode: ThemeMode = themeResult.status === 'fulfilled' ? themeResult.value : 'system'
+    if (themeResult.status === 'fulfilled') setThemeMode(mode)
+    applyTheme(resolveTheme(mode, systemPrefersDark()))
+    if (fontResult.status === 'fulfilled') setEditorFontFamily(fontResult.value)
+    if (widthResult.status === 'fulfilled') setContentWidthPercent(widthResult.value ?? 70)
+    const failed = [themeResult, fontResult, widthResult].find((r) => r.status === 'rejected')
+    if (failed?.status === 'rejected') setError(errMsg(failed.reason))
+    try {
+      void getCurrentWindow().show().catch(() => {})
+    } catch {
+      // 非 Tauri 环境或窗口不可用时忽略
+    }
+
+    try {
+      const { ws, error } = await workspacesPromise
+      if (error !== null) throw error
+      setWorkspaces(ws)
+
+      // 所有工作区目录树并行扫描 —— 不阻塞窗口 show()，也避免逐个扫描导致目录树"一片一片冒出"
       if (ws.length > 0) {
         const nextEntries = await Promise.all(
           ws.map(async (w) => {
@@ -107,6 +136,7 @@ export function useBootstrap(deps: BootstrapDeps): BootstrapApi {
       setExpanded(new Set())
     } catch (e) {
       setError(errMsg(e))
+      setExpanded(new Set())
     }
   }
 

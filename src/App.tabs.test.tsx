@@ -73,6 +73,7 @@ vi.mock('./api', async (importOriginal) => {
     listSystemFonts: async () => [],
     getEditorFontFamily: async () => null,
     getEditorContentWidthPercent: async () => null,
+    getThemeMode: async () => 'system',
     exitApp: async () => {},
   }
 })
