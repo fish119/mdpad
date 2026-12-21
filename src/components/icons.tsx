@@ -40,6 +40,21 @@ export function ChevronRightIcon({ className }: IconProps) {
   )
 }
 
+/** 对勾图标（设置弹窗字体选中项用），颜色继承 currentColor */
+export function CheckIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 12 12" className={className} fill="none" aria-hidden>
+      <path
+        d="M2.5 6.2l2.4 2.4 4.6-5.2"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 /** 设置齿轮图标（设置按钮用），颜色继承 currentColor */
 export function SettingsIcon({ className }: IconProps) {
   return (

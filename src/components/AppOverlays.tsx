@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from 'react'
 import type { ContextMenuState, NameDialogState, Tab, TreeNode, Workspace } from '../types'
-import type { SearchHit } from '../api'
+import type { SearchHit, ThemeMode } from '../api'
 import { ContextMenu } from './ContextMenu'
 import { NameDialog } from './NameDialog'
 import { SettingsDialog } from './SettingsDialog'
@@ -36,6 +36,8 @@ export interface AppOverlaysProps {
   editorFontStack: string
   contentWidthPercent: number
   setContentWidthPercent: Dispatch<SetStateAction<number>>
+  themeMode: ThemeMode
+  setThemeMode: Dispatch<SetStateAction<ThemeMode>>
   guard: SaveGuardState
   setGuard: Dispatch<SetStateAction<SaveGuardState>>
   prompt: PromptState | null
@@ -69,6 +71,8 @@ export function AppOverlays({
   editorFontStack,
   contentWidthPercent,
   setContentWidthPercent,
+  themeMode,
+  setThemeMode,
   guard,
   setGuard,
   prompt,
@@ -92,6 +96,8 @@ export function AppOverlays({
           currentFamily={editorFontFamily}
           fontStack={editorFontStack}
           currentContentWidth={contentWidthPercent}
+          themeMode={themeMode}
+          onThemeChange={setThemeMode}
           onChange={setEditorFontFamily}
           onWidthChange={setContentWidthPercent}
           onClose={() => setSettingsOpen(false)}

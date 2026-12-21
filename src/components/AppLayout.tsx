@@ -26,7 +26,7 @@ import { isUnder } from '../utils/tabs'
 import { LS_LEFT, LS_RIGHT } from '../utils/layout'
 import type { CloseGuardApi } from '../hooks/useCloseGuard'
 import type { ExternalPromptState } from '../hooks/useExternalChanges'
-import type { SearchHit } from '../api'
+import type { SearchHit, ThemeMode } from '../api'
 
 export interface AppLayoutProps {
   // ---------------- 状态 ----------------
@@ -57,6 +57,8 @@ export interface AppLayoutProps {
   setRightWidth: Dispatch<SetStateAction<number>>
   contentWidthPercent: number
   setContentWidthPercent: Dispatch<SetStateAction<number>>
+  themeMode: ThemeMode
+  setThemeMode: Dispatch<SetStateAction<ThemeMode>>
   editorMounted: boolean
   scrollRef: MutableRefObject<HTMLDivElement | null>
   tocItems: TocItem[]
@@ -127,6 +129,8 @@ export function AppLayout({
   setRightWidth,
   contentWidthPercent,
   setContentWidthPercent,
+  themeMode,
+  setThemeMode,
   editorMounted,
   scrollRef,
   tocItems,
@@ -278,6 +282,8 @@ export function AppLayout({
         editorFontStack={editorFontStack}
         contentWidthPercent={contentWidthPercent}
         setContentWidthPercent={setContentWidthPercent}
+        themeMode={themeMode}
+        setThemeMode={setThemeMode}
         guard={guard}
         setGuard={setGuard}
         prompt={prompt}
