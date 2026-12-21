@@ -1,0 +1,61 @@
+/* 代码块语法高亮：类名来自 lowlight 装饰节点，颜色只使用 index.css 的 --code-* 令牌 */
+.mdp-editor .ProseMirror pre .hljs {
+  color: var(--code-fg);
+  background: var(--code-bg);
+}
+
+.mdp-editor .ProseMirror pre :is(
+  .hljs-doctag, .hljs-keyword, .hljs-meta .hljs-keyword, .hljs-template-tag,
+  .hljs-template-variable, .hljs-type, .hljs-variable.language_
+) {
+  color: var(--code-keyword);
+}
+
+.mdp-editor .ProseMirror pre :is(
+  .hljs-title, .hljs-title.class_, .hljs-title.class_.inherited__, .hljs-title.function_
+) {
+  color: var(--code-title);
+}
+
+.mdp-editor .ProseMirror pre :is(
+  .hljs-attr, .hljs-attribute, .hljs-literal, .hljs-meta, .hljs-number,
+  .hljs-operator, .hljs-variable, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-id
+) {
+  color: var(--code-constant);
+}
+
+.mdp-editor .ProseMirror pre :is(.hljs-regexp, .hljs-string, .hljs-meta .hljs-string) {
+  color: var(--code-string);
+}
+
+.mdp-editor .ProseMirror pre :is(.hljs-built_in, .hljs-symbol) {
+  color: var(--code-variable);
+}
+
+.mdp-editor .ProseMirror pre :is(.hljs-comment, .hljs-code, .hljs-formula) {
+  color: var(--code-comment);
+}
+
+.mdp-editor .ProseMirror pre :is(
+  .hljs-name, .hljs-quote, .hljs-selector-tag, .hljs-selector-pseudo
+) {
+  color: var(--code-tag);
+}
+
+.mdp-editor .ProseMirror pre .hljs-subst { color: var(--code-subst); }
+.mdp-editor .ProseMirror pre .hljs-section { color: var(--code-section); font-weight: bold; }
+.mdp-editor .ProseMirror pre .hljs-bullet { color: var(--code-bullet); }
+.mdp-editor .ProseMirror pre .hljs-emphasis { color: var(--code-emphasis); font-style: italic; }
+.mdp-editor .ProseMirror pre .hljs-strong { color: var(--code-strong); font-weight: bold; }
+.mdp-editor .ProseMirror pre .hljs-addition { color: var(--code-addition); background-color: var(--code-addition-bg); }
+.mdp-editor .ProseMirror pre .hljs-deletion { color: var(--code-deletion); background-color: var(--code-deletion-bg); }
+
+/* 打印：高亮装饰退化为纯文本颜色，不输出高亮样式 */
+@media print {
+  .mdp-editor .ProseMirror pre [class*='hljs-'] {
+    color: var(--code-fg) !important;
+    background: none !important;
+    font-weight: inherit !important;
+    font-style: inherit !important;
+  }
+}

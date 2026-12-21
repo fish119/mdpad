@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import './styles/editor.css';
+@import './styles/codeHighlight.css';
 @import './styles/scrollprint.css';
 
 @custom-variant dark (&:where(.dark, .dark *));
@@ -32,6 +33,26 @@
   /* 代码块 */
   --code-block-bg: #f6f8fa;
   --code-block-fg: #24292e;
+
+  /* 代码高亮令牌（逐项照抄 highlight.js/styles/github.css） */
+  --code-fg: #24292e;
+  --code-bg: #ffffff;
+  --code-keyword: #d73a49;
+  --code-title: #6f42c1;
+  --code-constant: #005cc5;
+  --code-string: #032f62;
+  --code-variable: #e36209;
+  --code-comment: #6a737d;
+  --code-tag: #22863a;
+  --code-subst: #24292e;
+  --code-section: #005cc5;
+  --code-bullet: #735c0f;
+  --code-emphasis: #24292e;
+  --code-strong: #24292e;
+  --code-addition: #22863a;
+  --code-addition-bg: #f0fff4;
+  --code-deletion: #b31d28;
+  --code-deletion-bg: #ffeef0;
 
   font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
   font-synthesis: none;
@@ -68,6 +89,26 @@
   /* 代码块 */
   --code-block-bg: #0d1117;
   --code-block-fg: #c9d1d9;
+
+  /* 代码高亮令牌（逐项照抄 highlight.js/styles/github-dark.css） */
+  --code-fg: #c9d1d9;
+  --code-bg: #0d1117;
+  --code-keyword: #ff7b72;
+  --code-title: #d2a8ff;
+  --code-constant: #79c0ff;
+  --code-string: #a5d6ff;
+  --code-variable: #ffa657;
+  --code-comment: #8b949e;
+  --code-tag: #7ee787;
+  --code-subst: #c9d1d9;
+  --code-section: #1f6feb;
+  --code-bullet: #f2cc60;
+  --code-emphasis: #c9d1d9;
+  --code-strong: #c9d1d9;
+  --code-addition: #aff5b4;
+  --code-addition-bg: #033a16;
+  --code-deletion: #ffdcd7;
+  --code-deletion-bg: #67060c;
 }
 
 @theme inline {

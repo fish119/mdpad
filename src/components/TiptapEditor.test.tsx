@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CellSelection, TableMap } from '@tiptap/pm/tables'
 import { TiptapEditor, type TiptapEditorHandle } from './TiptapEditor'
+import { lowlight } from '../editor/highlightLanguages'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -1020,5 +1021,64 @@ it('B7：增删行列按钮生效，且一次撤销整体还原', async () => {
     ed.commands.undo()
   })
   expect(ed.state.doc.firstChild!.toJSON()).toEqual(before)
+  await t.unmount()
+})
+
+// ==========================================================================
+// T7：代码块语法高亮（本地 lowlight，固定语言子集，不做自动识别）
+// ==========================================================================
+
+/** 查询代码块内由高亮装饰产生的 span 类名（happy-dom 不加载样式，只查装饰 DOM） */
+function hljsSpans(root: Element) {
+  return [...root.querySelectorAll('pre [class*="hljs-"]')]
+}
+
+it('固定注册 25 种语言名（jsx / tsx 为自带别名），不引入全量语言包', () => {
+  const names = [
+    'javascript', 'typescript', 'jsx', 'tsx', 'python', 'java', 'c', 'cpp', 'csharp',
+    'go', 'rust', 'php', 'ruby', 'kotlin', 'sql', 'bash', 'powershell', 'json', 'yaml',
+    'xml', 'css', 'scss', 'markdown', 'diff', 'ini',
+  ]
+  for (const name of names) expect(lowlight.registered(name)).toBe(true)
+  expect(lowlight.listLanguages()).toHaveLength(23)
+})
+
+it('带语言名产生 hljs-* 装饰；无语言名或未注册语言不产生任何装饰', async () => {
+  const t = setup()
+  await t.mount(
+    '```javascript\nconst answer = 42\n```\n\n```\nconst answer = 42\n```\n\n```unknown\nconst answer = 42\n```',
+  )
+  const blocks = [...document.querySelectorAll('.ProseMirror pre')]
+  expect(blocks).toHaveLength(3)
+  expect(hljsSpans(blocks[0]).some((el) => el.className.includes('hljs-keyword'))).toBe(true)
+  expect(hljsSpans(blocks[1])).toHaveLength(0)
+  expect(hljsSpans(blocks[2])).toHaveLength(0)
+  await t.unmount()
+})
+
+it('语言名大小写不敏感，语言别名同样生效', async () => {
+  const t = setup()
+  await t.mount('```JavaScript\nconst answer = 42\n```\n\n```js\nconst answer = 42\n```')
+  const ed = t.handle()!.getEditor()!
+  expect(ed.state.doc.firstChild?.attrs.language).toBe('JavaScript')
+  const blocks = [...document.querySelectorAll('.ProseMirror pre')]
+  expect(hljsSpans(blocks[0]).length).toBeGreaterThan(0)
+  expect(hljsSpans(blocks[1]).length).toBeGreaterThan(0)
+  await t.unmount()
+})
+
+it('高亮装饰不进入保存的 Markdown 与剪贴板，语言名原样往返', async () => {
+  const t = setup()
+  const md = '```ts\nconst answer: number = 42\n```'
+  await t.mount(md)
+  const ed = t.handle()!.getEditor()!
+  expect(ed.getMarkdown()).toBe(md)
+  expect(ed.getMarkdown()).not.toContain('hljs')
+  await act(async () => {
+    ed.commands.setTextSelection({ from: 1, to: ed.state.doc.firstChild!.nodeSize - 1 })
+  })
+  const clipboard = ed.view.serializeForClipboard(ed.state.selection.content())
+  expect(clipboard.text).toContain('const answer: number = 42')
+  expect(clipboard.dom.querySelector('[class*="hljs-"]')).toBeNull()
   await t.unmount()
 })

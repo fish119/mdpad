@@ -1,10 +1,12 @@
 import StarterKit from '@tiptap/starter-kit'
 import { Code } from '@tiptap/extension-code'
+import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { Markdown } from '@tiptap/markdown'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
 import { ImagePlaceholder } from '../extensions/imagePlaceholder'
 import { TableInputRule } from '../extensions/tableInputRule'
+import { lowlight } from './highlightLanguages'
 
 /**
  * 扩展配置严格对齐 Tiptap v3 官方 Markdown Demo 的组合方式：
@@ -21,9 +23,15 @@ import { TableInputRule } from '../extensions/tableInputRule'
 export const extensions = [
   StarterKit.configure({
     heading: { levels: [1, 2, 3, 4] },
-    codeBlock: { languageClassPrefix: 'language-' },
+    // 关闭内置 codeBlock，由下面的 CodeBlockLowlight 接管（节点名仍为 codeBlock）
+    codeBlock: false,
     // 关掉内置 code mark，由下面的 Code.extend 替换（同名 mark 不能重复注册）
     code: false,
+  }),
+  // 代码块语法高亮：仅注入本地 lowlight，语言类名前缀沿用原值
+  CodeBlockLowlight.configure({
+    lowlight,
+    languageClassPrefix: 'language-',
   }),
   Code.extend({ excludes: '' }),
   Markdown,
