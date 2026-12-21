@@ -61,13 +61,13 @@ export function QuickOpenDialog({ trees, onOpen, onClose }: QuickOpenDialogProps
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 pt-[12vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-scrim pt-[12vh]"
       onMouseDown={onClose}
     >
       <div
         role="dialog"
         aria-label="快捷打开"
-        className="w-[560px] max-w-[90vw] overflow-hidden rounded-lg bg-white shadow-xl"
+        className="w-[560px] max-w-[90vw] overflow-hidden rounded-lg bg-surface-lowest shadow-xl"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           // 弹窗内按键不向编辑器等外层处理器冒泡
@@ -88,8 +88,8 @@ export function QuickOpenDialog({ trees, onOpen, onClose }: QuickOpenDialogProps
           }
         }}
       >
-        <div className="border-b border-slate-200 px-4 py-3">
-          <h2 className="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">
+        <div className="border-b border-line px-4 py-3">
+          <h2 className="mb-2 text-xs font-semibold tracking-wide text-fg-muted uppercase">
             快捷打开
           </h2>
           <input
@@ -103,7 +103,7 @@ export function QuickOpenDialog({ trees, onOpen, onClose }: QuickOpenDialogProps
             placeholder="输入文件名或路径筛选…"
             aria-label="搜索文件"
             spellCheck={false}
-            className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm outline-none focus:border-emerald-500"
+            className="w-full rounded border border-line px-2 py-1.5 text-sm outline-none focus:border-primary"
           />
         </div>
         <div
@@ -113,7 +113,7 @@ export function QuickOpenDialog({ trees, onOpen, onClose }: QuickOpenDialogProps
           className="max-h-80 overflow-y-auto py-1"
         >
           {items.length === 0 ? (
-            <div className="px-4 py-6 text-center text-xs text-slate-400">未找到匹配的文件</div>
+            <div className="px-4 py-6 text-center text-xs text-fg-muted">未找到匹配的文件</div>
           ) : (
             items.map((file, index) => (
               <div
@@ -126,21 +126,21 @@ export function QuickOpenDialog({ trees, onOpen, onClose }: QuickOpenDialogProps
                 onMouseEnter={() => setHighlight(index)}
                 onClick={() => choose(index)}
                 className={`flex cursor-pointer items-center justify-between gap-3 px-4 py-1.5 text-sm ${
-                  index === activeIndex ? 'bg-emerald-50 text-emerald-800' : 'text-slate-700'
+                  index === activeIndex ? 'bg-primary-container text-on-primary-container' : 'text-fg'
                 }`}
               >
                 <span className="truncate">{file.relativePath}</span>
-                <span className="shrink-0 text-xs text-slate-400">{file.workspaceName}</span>
+                <span className="shrink-0 text-xs text-fg-muted">{file.workspaceName}</span>
               </div>
             ))
           )}
         </div>
         {result.truncated ? (
-          <div className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">
+          <div className="border-t border-line px-4 py-2 text-xs text-fg-muted">
             仅显示前 {QUICK_OPEN_LIMIT} 条，请输入更多字符
           </div>
         ) : null}
-        <div className="border-t border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-400">
+        <div className="border-t border-line bg-surface-low px-4 py-2 text-xs text-fg-muted">
           ↑↓ 选择 · Enter 打开 · Esc 关闭
         </div>
       </div>

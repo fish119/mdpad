@@ -15,10 +15,10 @@ export function ExternalChangeDialog({
   onReload: () => void
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-      <div className="w-[380px] rounded-lg bg-white p-5 shadow-2xl">
-        <h3 className="mb-2 text-sm font-semibold text-slate-800">文件已被外部修改</h3>
-        <p className="mb-5 text-xs text-slate-500">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim">
+      <div className="w-[380px] rounded-lg bg-surface-lowest p-5 shadow-2xl">
+        <h3 className="mb-2 text-sm font-semibold text-fg">文件已被外部修改</h3>
+        <p className="mb-5 text-xs text-fg-muted">
           「{tab?.title ?? fileNameOf(prompt.path)}」已被其它程序修改，是否重新加载？
           <br />
           {tab?.dirty
@@ -27,13 +27,13 @@ export function ExternalChangeDialog({
         </p>
         <div className="flex justify-end gap-2">
           <button
-            className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+            className="rounded border border-line bg-surface-lowest px-3 py-1.5 text-xs text-fg hover:bg-surface-low"
             onClick={() => onKeepLocalChanges(prompt.tabId)}
           >
             保留本地更改
           </button>
           <button
-            className="rounded bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-600"
+            className="rounded bg-primary px-3 py-1.5 text-xs font-medium text-on-primary hover:bg-primary/90"
             onClick={() => void onReload()}
           >
             重新加载

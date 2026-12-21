@@ -156,6 +156,38 @@ function scanExternalLinks() {
   return { label: '外链扫描', ok, status: ok ? 0 : 1, output }
 }
 
+// 调色板硬编码扫描：src 下 .ts/.tsx/.css 禁 Tailwind 默认调色板色类；src/styles/*.css 禁十六进制颜色字面量（令牌只允许定义在 src/index.css）
+function scanPalette() {
+  const palette = 'slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black'
+  const classRe = new RegExp(`(?:[\\w-]+:)*(?:bg|text|ring|outline|border(?:-[trblxyse])?)-(?:${palette})(?:-\\d{2,3})?(?:\\/\\d+)?(?![\\w-])`, 'g')
+  const hexRe = /#[0-9a-fA-F]{3,8}\b/g
+  const srcFiles = collectFiles(join(root, 'src')).filter((f) => /\.(ts|tsx|css)$/.test(f))
+  const styleFiles = new Set(collectFiles(join(root, 'src', 'styles')).filter((f) => f.endsWith('.css')))
+  const hits = []
+  for (const file of srcFiles) {
+    let text
+    try {
+      text = readFileSync(file, 'utf8')
+    } catch {
+      continue
+    }
+    text.split(/\r?\n/).forEach((line, idx) => {
+      for (const m of line.matchAll(classRe)) {
+        hits.push(`${file}:${idx + 1} -> ${m[0]}（默认调色板色类）`)
+      }
+      if (!styleFiles.has(file)) return
+      for (const m of line.matchAll(hexRe)) {
+        hits.push(`${file}:${idx + 1} -> ${m[0]}（十六进制颜色字面量，令牌只允许定义在 src/index.css）`)
+      }
+    })
+  }
+  const ok = hits.length === 0
+  const output = ok
+    ? `调色板硬编码扫描通过：src 下无默认调色板色类，src/styles/*.css 无十六进制颜色（扫描 ${srcFiles.length} 个文件）。`
+    : `发现 ${hits.length} 处调色板硬编码：\n${hits.map((h) => `  ${h}`).join('\n')}`
+  return { label: '调色板硬编码扫描', ok, status: ok ? 0 : 1, output }
+}
+
 // 本地二进制缺失时提前失败
 for (const [name, p] of Object.entries(LOCAL)) {
   if (!existsSync(p)) {
@@ -176,6 +208,7 @@ const steps = [
     join(root, 'src-tauri'),
   ),
   scanExternalLinks(),
+  scanPalette(),
 ]
 
 const logsDir = join(root, 'logs')

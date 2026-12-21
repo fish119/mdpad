@@ -32,14 +32,14 @@ export function NameDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim"
       onMouseDown={onCancel}
     >
       <div
-        className="w-80 rounded-lg bg-white p-4 shadow-xl"
+        className="w-80 rounded-lg bg-surface-lowest p-4 shadow-xl"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <h2 className="mb-3 text-sm font-semibold text-slate-800">{TITLES[state.mode]}</h2>
+        <h2 className="mb-3 text-sm font-semibold text-fg">{TITLES[state.mode]}</h2>
         <input
           ref={inputRef}
           value={value}
@@ -48,20 +48,20 @@ export function NameDialog({
             if (e.key === 'Enter') submit()
             if (e.key === 'Escape') onCancel()
           }}
-          className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm outline-none focus:border-emerald-500"
+          className="w-full rounded border border-line px-2 py-1.5 text-sm outline-none focus:border-primary"
           placeholder={state.mode === 'new-file' ? '笔记名称（可省略 .md）' : '名称'}
           spellCheck={false}
         />
         <div className="mt-4 flex justify-end gap-2">
           <button
             onClick={onCancel}
-            className="rounded px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100"
+            className="rounded border border-line bg-surface-lowest px-3 py-1.5 text-sm text-fg hover:bg-surface-low"
           >
             取消
           </button>
           <button
             onClick={submit}
-            className="rounded bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-700"
+            className="rounded bg-primary px-3 py-1.5 text-sm text-on-primary hover:bg-primary/90"
           >
             确定
           </button>

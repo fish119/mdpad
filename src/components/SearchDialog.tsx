@@ -39,7 +39,7 @@ function relativePathOf(path: string, workspaces: Workspace[]): string {
 }
 
 function Hint({ children }: { children: ReactNode }) {
-  return <div className="px-4 py-6 text-center text-xs text-slate-400">{children}</div>
+  return <div className="px-4 py-6 text-center text-xs text-fg-muted">{children}</div>
 }
 
 /** 全局搜索弹窗：去抖搜索工作区文本，按文件分组展示匹配行，点击某行关闭弹窗并回调 */
@@ -107,16 +107,16 @@ export function SearchDialog({ workspaces, onPick, onClose }: SearchDialogProps)
   const canSearch = workspaces.length > 0
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 pt-[12vh]" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-scrim pt-[12vh]" onMouseDown={onClose}>
       <div
         role="dialog"
         aria-label="全局搜索"
-        className="w-[640px] max-w-[90vw] overflow-hidden rounded-lg bg-white shadow-xl"
+        className="w-[640px] max-w-[90vw] overflow-hidden rounded-lg bg-surface-lowest shadow-xl"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
       >
-        <div className="border-b border-slate-200 px-4 py-3">
-          <h2 className="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">全局搜索</h2>
+        <div className="border-b border-line px-4 py-3">
+          <h2 className="mb-2 text-xs font-semibold tracking-wide text-fg-muted uppercase">全局搜索</h2>
           <input
             ref={inputRef}
             autoFocus
@@ -125,7 +125,7 @@ export function SearchDialog({ workspaces, onPick, onClose }: SearchDialogProps)
             placeholder="搜索工作区文件内容…"
             aria-label="搜索工作区内容"
             spellCheck={false}
-            className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm outline-none focus:border-emerald-500"
+            className="w-full rounded border border-line px-2 py-1.5 text-sm outline-none focus:border-primary"
           />
         </div>
         <div role="listbox" aria-label="搜索结果" className="max-h-80 overflow-y-auto py-1">
@@ -142,9 +142,9 @@ export function SearchDialog({ workspaces, onPick, onClose }: SearchDialogProps)
           ) : (
             groups.map((group) => (
               <div key={group.path}>
-                <div className="flex items-baseline gap-2 bg-slate-50 px-4 py-1 text-xs">
-                  <span className="shrink-0 font-semibold text-slate-600">{fileNameOf(group.path)}</span>
-                  <span className="truncate text-slate-400">{relativePathOf(group.path, workspaces)}</span>
+                <div className="flex items-baseline gap-2 bg-surface-low px-4 py-1 text-xs">
+                  <span className="shrink-0 font-semibold text-fg">{fileNameOf(group.path)}</span>
+                  <span className="truncate text-fg-muted">{relativePathOf(group.path, workspaces)}</span>
                 </div>
                 {group.hits.map((hit) => (
                   <button
@@ -156,9 +156,9 @@ export function SearchDialog({ workspaces, onPick, onClose }: SearchDialogProps)
                       onClose()
                       onPick(hit, trimmed)
                     }}
-                    className="flex w-full items-baseline gap-2 px-4 py-1.5 text-left text-sm text-slate-700 hover:bg-emerald-50"
+                    className="flex w-full items-baseline gap-2 px-4 py-1.5 text-left text-sm text-fg hover:bg-surface-low"
                   >
-                    <span className="shrink-0 text-xs text-slate-400">行 {hit.line}</span>
+                    <span className="shrink-0 text-xs text-fg-muted">行 {hit.line}</span>
                     <span className="truncate">{hit.preview}</span>
                   </button>
                 ))}
@@ -166,7 +166,7 @@ export function SearchDialog({ workspaces, onPick, onClose }: SearchDialogProps)
             ))
           )}
         </div>
-        <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-400">
+        <div className="flex items-center justify-between border-t border-line bg-surface-low px-4 py-2 text-xs text-fg-muted">
           <span>{canSearch && trimmed.length > 0 ? `共 ${total} 条` : ''}{total >= RESULT_LIMIT ? ' 结果已达上限，请细化搜索词' : ''}</span>
           <span>Esc 关闭</span>
         </div>

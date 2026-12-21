@@ -9,15 +9,15 @@ export function PromptDialog({
   onClose: (choice: PromptChoice) => void
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-      <div className="w-[400px] rounded-lg bg-white p-5 shadow-2xl">
-        <h3 className="mb-2 text-sm font-semibold text-slate-800">{prompt.title}</h3>
-        <p className="mb-5 text-xs leading-5 whitespace-pre-line text-slate-500">{prompt.message}</p>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim">
+      <div className="w-[400px] rounded-lg bg-surface-lowest p-5 shadow-2xl">
+        <h3 className="mb-2 text-sm font-semibold text-fg">{prompt.title}</h3>
+        <p className="mb-5 text-xs leading-5 whitespace-pre-line text-fg-muted">{prompt.message}</p>
         <div className="flex justify-end gap-2">
           {prompt.cancel ? (
             <button
               autoFocus
-              className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+              className="rounded border border-line bg-surface-lowest px-3 py-1.5 text-xs text-fg hover:bg-surface-low"
               onClick={() => onClose('cancel')}
             >
               取消
@@ -25,7 +25,7 @@ export function PromptDialog({
           ) : null}
           {prompt.extraLabel ? (
             <button
-              className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50"
+              className="rounded border border-line bg-surface-lowest px-3 py-1.5 text-xs text-fg hover:bg-surface-low"
               onClick={() => onClose('extra')}
             >
               {prompt.extraLabel}
@@ -33,8 +33,10 @@ export function PromptDialog({
           ) : null}
           <button
             autoFocus={!prompt.cancel}
-            className={`rounded px-3 py-1.5 text-xs font-medium text-white ${
-              prompt.danger ? 'bg-amber-500 hover:bg-amber-600' : 'bg-emerald-500 hover:bg-emerald-600'
+            className={`rounded px-3 py-1.5 text-xs font-medium ${
+              prompt.danger
+                ? 'bg-danger-solid text-on-danger hover:bg-danger-solid/90'
+                : 'bg-primary text-on-primary hover:bg-primary/90'
             }`}
             onClick={() => onClose('confirm')}
           >

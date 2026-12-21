@@ -84,16 +84,16 @@ export function FallbackView({ summary, reloadAttempted, onReload }: FallbackVie
   }, [])
 
   return (
-    <div className="flex h-screen w-screen flex-col items-center justify-center gap-4 bg-slate-50 px-8 text-center">
-      <h1 className="text-base font-semibold text-slate-800">界面渲染出错</h1>
-      <p className="max-w-[560px] text-xs leading-5 text-slate-500">
+    <div className="flex h-screen w-screen flex-col items-center justify-center gap-4 bg-surface px-8 text-center">
+      <h1 className="text-base font-semibold text-fg">界面渲染出错</h1>
+      <p className="max-w-[560px] text-xs leading-5 text-fg-muted">
         界面遇到未预期的错误，已停止渲染以免继续损坏内容。已保存的文件不受影响，可先尝试重新加载界面。
       </p>
-      <pre className="max-h-40 w-full max-w-[560px] overflow-auto rounded border border-slate-200 bg-white p-3 text-left text-[11px] leading-5 whitespace-pre-wrap text-red-700">
+      <pre className="max-h-40 w-full max-w-[560px] overflow-auto rounded border border-line bg-surface-lowest p-3 text-left text-[11px] leading-5 whitespace-pre-wrap text-danger">
         {summary}
       </pre>
       {reloadAttempted ? (
-        <p className="text-xs text-amber-700">
+        <p className="text-xs text-warning">
           重新加载后仍出现同样的错误，请关闭窗口后重新启动应用。
         </p>
       ) : null}
@@ -102,7 +102,7 @@ export function FallbackView({ summary, reloadAttempted, onReload }: FallbackVie
           <button
             type="button"
             onClick={onReload}
-            className="rounded bg-emerald-500 px-4 py-1.5 text-xs font-medium text-white hover:bg-emerald-600"
+            className="rounded bg-primary px-4 py-1.5 text-xs font-medium text-on-primary hover:bg-primary/90"
           >
             重新加载
           </button>
@@ -110,7 +110,7 @@ export function FallbackView({ summary, reloadAttempted, onReload }: FallbackVie
         <button
           type="button"
           onClick={() => void destroyOnce()}
-          className="rounded border border-slate-300 bg-white px-4 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+          className="rounded border border-line bg-surface-lowest px-4 py-1.5 text-xs text-fg hover:bg-surface-low"
         >
           强制关闭应用
         </button>

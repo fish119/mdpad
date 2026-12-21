@@ -6,14 +6,14 @@ export function EmptyState({
   onNewDraft: () => void
 }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-4 py-[16vh] text-slate-400">
+    <div className="flex flex-col items-center justify-center gap-4 py-[16vh] text-fg-muted">
       <svg
         aria-hidden="true"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
         strokeWidth="1.2"
-        className="h-12 w-12 text-slate-300"
+        className="h-12 w-12 text-fg-muted"
       >
         <path
           d="M6 3h8l4 4v14H6z"
@@ -27,16 +27,16 @@ export function EmptyState({
         <button
           type="button"
           onClick={() => void onOpenFile()}
-          className="rounded border border-slate-300 bg-white px-3 py-1.5 text-slate-600 hover:bg-slate-50"
+          className="rounded border border-line bg-surface-lowest px-3 py-1.5 text-fg hover:bg-surface-low"
         >
-          打开文件 <kbd className="ml-1 text-[11px] text-slate-400">Ctrl+O</kbd>
+          打开文件 <kbd className="ml-1 text-[11px] text-fg-muted">Ctrl+O</kbd>
         </button>
         <button
           type="button"
           onClick={() => void onNewDraft()}
-          className="rounded bg-emerald-500 px-3 py-1.5 font-medium text-white hover:bg-emerald-600"
+          className="rounded bg-primary px-3 py-1.5 font-medium text-on-primary hover:bg-primary/90"
         >
-          新建草稿 <kbd className="ml-1 text-[11px] text-emerald-100">Ctrl+N</kbd>
+          新建草稿 <kbd className="ml-1 text-[11px] text-on-primary/80">Ctrl+N</kbd>
         </button>
       </div>
     </div>

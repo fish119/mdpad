@@ -9,30 +9,30 @@ export function SaveGuardDialog({
   onResolve: (action: SaveGuardAction) => void
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-      <div className="w-[360px] rounded-lg bg-white p-5 shadow-2xl">
-        <h3 className="mb-2 text-sm font-semibold text-slate-800">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim">
+      <div className="w-[360px] rounded-lg bg-surface-lowest p-5 shadow-2xl">
+        <h3 className="mb-2 text-sm font-semibold text-fg">
           {guard.title ?? '保存未保存的更改？'}
         </h3>
-        <p className="mb-5 text-xs text-slate-500">
+        <p className="mb-5 text-xs text-fg-muted">
           「{guard.name}」有尚未保存的修改。{guard.note ?? ''}
         </p>
         <div className="flex justify-end gap-2">
           <button
             autoFocus
-            className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+            className="rounded border border-line bg-surface-lowest px-3 py-1.5 text-xs text-fg hover:bg-surface-low"
             onClick={() => onResolve('cancel')}
           >
             取消
           </button>
           <button
-            className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50"
+            className="rounded border border-line bg-surface-lowest px-3 py-1.5 text-xs text-fg hover:bg-surface-low"
             onClick={() => onResolve('discard')}
           >
             不保存
           </button>
           <button
-            className="rounded bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-600"
+            className="rounded bg-primary px-3 py-1.5 text-xs font-medium text-on-primary hover:bg-primary/90"
             onClick={() => onResolve('save')}
           >
             保存

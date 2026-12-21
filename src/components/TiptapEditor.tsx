@@ -222,7 +222,7 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
               disabled={disabled}
               onClick={() => runTableCommand(action)}
               onMouseDown={(e) => e.preventDefault()}
-              className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] text-slate-500 opacity-70 shadow-sm hover:bg-emerald-50 hover:text-emerald-700 hover:opacity-100 disabled:cursor-default disabled:opacity-30 disabled:hover:bg-white disabled:hover:text-slate-500"
+              className="rounded border border-line bg-surface-lowest px-1.5 py-0.5 text-[11px] text-fg-muted opacity-70 shadow-sm hover:bg-primary-container hover:text-on-primary-container hover:opacity-100 disabled:cursor-default disabled:opacity-30 disabled:hover:bg-surface-lowest disabled:hover:text-fg-muted"
               title={title}
             >
               {label}
@@ -232,7 +232,7 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
             type="button"
             onClick={() => void copyTableAsExcel()}
             onMouseDown={(e) => e.preventDefault()}
-            className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] text-slate-500 opacity-70 shadow-sm hover:bg-emerald-50 hover:text-emerald-700 hover:opacity-100"
+            className="rounded border border-line bg-surface-lowest px-1.5 py-0.5 text-[11px] text-fg-muted opacity-70 shadow-sm hover:bg-primary-container hover:text-on-primary-container hover:opacity-100"
             title="复制为 Excel"
           >
             复制为 Excel
@@ -241,7 +241,7 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
       ) : null}
       {editorMenu ? (
         <div
-          className="fixed z-50 min-w-44 rounded-md border border-slate-200 bg-white py-1 shadow-lg"
+          className="fixed z-50 min-w-44 rounded-md border border-line bg-surface-lowest py-1 shadow-lg"
           style={{ left: editorMenu.x, top: editorMenu.y }}
           onMouseDown={(e) => e.stopPropagation()}
         >
@@ -250,7 +250,7 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
             disabled={!editorMenu.hasSelection}
             onClick={() => runEditorCommand('cut')}
             onMouseDown={(e) => e.preventDefault()}
-            className="block w-full px-3 py-1.5 text-left text-sm text-slate-700 enabled:hover:bg-slate-100 disabled:cursor-default disabled:text-slate-300"
+            className="block w-full px-3 py-1.5 text-left text-sm text-fg enabled:hover:bg-surface-low disabled:cursor-default disabled:text-fg-muted"
           >
             剪切
           </button>
@@ -259,7 +259,7 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
             disabled={!editorMenu.hasSelection}
             onClick={() => runEditorCommand('copy')}
             onMouseDown={(e) => e.preventDefault()}
-            className="block w-full px-3 py-1.5 text-left text-sm text-slate-700 enabled:hover:bg-slate-100 disabled:cursor-default disabled:text-slate-300"
+            className="block w-full px-3 py-1.5 text-left text-sm text-fg enabled:hover:bg-surface-low disabled:cursor-default disabled:text-fg-muted"
           >
             复制
           </button>
@@ -268,7 +268,7 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
             disabled={!editorMenu.hasSelection}
             onClick={() => void copyMarkdownSource()}
             onMouseDown={(e) => e.preventDefault()}
-            className="block w-full px-3 py-1.5 text-left text-sm text-slate-700 enabled:hover:bg-slate-100 disabled:cursor-default disabled:text-slate-300"
+            className="block w-full px-3 py-1.5 text-left text-sm text-fg enabled:hover:bg-surface-low disabled:cursor-default disabled:text-fg-muted"
           >
             复制 Markdown 源码
           </button>
@@ -276,14 +276,14 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
             type="button"
             onClick={() => void pasteFromMenu()}
             onMouseDown={(e) => e.preventDefault()}
-            className="block w-full px-3 py-1.5 text-left text-sm text-slate-700 enabled:hover:bg-slate-100 disabled:cursor-default disabled:text-slate-300"
+            className="block w-full px-3 py-1.5 text-left text-sm text-fg enabled:hover:bg-surface-low disabled:cursor-default disabled:text-fg-muted"
           >
             粘贴
           </button>
         </div>
       ) : null}
       {menuHint ? (
-        <div className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-md bg-slate-800/90 px-3 py-1.5 text-xs text-white shadow">
+        <div className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-md bg-fg/90 px-3 py-1.5 text-xs text-surface-lowest shadow">
           {menuHint}
         </div>
       ) : null}

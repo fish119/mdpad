@@ -44,7 +44,7 @@ export function ContextMenu({
 }) {
   return (
     <div
-      className="fixed z-50 min-w-40 rounded-md border border-slate-200 bg-white py-1 shadow-lg"
+      className="fixed z-50 min-w-40 rounded-md border border-line bg-surface-lowest py-1 shadow-lg"
       style={{ left: state.x, top: state.y }}
       onMouseDown={(e) => e.stopPropagation()}
     >
@@ -52,8 +52,8 @@ export function ContextMenu({
         <button
           key={item.action}
           onClick={() => onSelect(item.action)}
-          className={`block w-full px-3 py-1.5 text-left text-sm hover:bg-slate-100 ${
-            item.danger ? 'text-red-600' : 'text-slate-700'
+          className={`block w-full px-3 py-1.5 text-left text-sm hover:bg-surface-low ${
+            item.danger ? 'text-danger' : 'text-fg'
           }`}
         >
           {item.label}
