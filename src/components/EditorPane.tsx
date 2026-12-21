@@ -38,44 +38,22 @@ export interface EditorPaneProps {
   TiptapEditor: EditorComponent
   onEditorChange: (md: string) => void
   onEditorReady: (inst: Editor) => void
-  openPrompt: (
-    title: string,
-    message: string,
-    options?: Partial<PromptState>,
-  ) => Promise<PromptChoice>
+  openPrompt: (title: string, message: string, options?: Partial<PromptState>) => Promise<PromptChoice>
   handleOpenFileDialog: () => Promise<void>
   handleNewDraft: () => Promise<void>
 }
 
 export function EditorPane({
-  tabs,
-  activeTabId,
-  activeTab,
-  dirty,
-  displayName,
-  currentPath,
-  fullPath,
-  currentFileOutsideWorkspace,
-  handleAddCurrentDir,
-  activateTab,
-  handleCloseTab,
-  handleCloseOthers,
-  handleReorderTabs,
-  saveAsDraft,
-  editorMounted,
-  scrollRef,
-  editorRef,
-  TiptapEditor,
-  onEditorChange,
-  onEditorReady,
-  openPrompt,
-  handleOpenFileDialog,
-  handleNewDraft,
+  tabs, activeTabId, activeTab, dirty, displayName, currentPath, fullPath,
+  currentFileOutsideWorkspace, handleAddCurrentDir, activateTab, handleCloseTab,
+  handleCloseOthers, handleReorderTabs, saveAsDraft, editorMounted, scrollRef,
+  editorRef, TiptapEditor, onEditorChange, onEditorReady, openPrompt,
+  handleOpenFileDialog, handleNewDraft,
 }: EditorPaneProps) {
   const stats = useEditorStats({ editorRef, activeTabId, editorMounted })
 
   return (
-    <main className="mdp-main flex min-w-0 flex-1 flex-col bg-stone-50">
+    <main className="mdp-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-line bg-surface-lowest mb-gutter-sm">
       {tabs.length > 0 ? (
         <TabBar
           tabs={tabs}
@@ -89,23 +67,22 @@ export function EditorPane({
       ) : null}
 
       <StatusBar
-        activeTab={activeTab} dirty={dirty} displayName={displayName} currentPath={currentPath} fullPath={fullPath}
-        activeTabId={activeTabId} currentFileOutsideWorkspace={currentFileOutsideWorkspace}
-        onAddCurrentDir={handleAddCurrentDir} onCloseTab={handleCloseTab}
-        stats={stats}
+        activeTab={activeTab} dirty={dirty} displayName={displayName} currentPath={currentPath}
+        fullPath={fullPath} activeTabId={activeTabId} currentFileOutsideWorkspace={currentFileOutsideWorkspace}
+        onAddCurrentDir={handleAddCurrentDir} onCloseTab={handleCloseTab} stats={stats}
       />
 
       {/* 写盘保护提示：仅当解析降级 / 失败时暂停自动保存并说明原因 */}
       {activeTab?.unsupportedReason ? (
         <div
           role="status"
-          className="mdp-no-print flex shrink-0 items-center gap-3 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs text-amber-800"
+          className="mdp-no-print flex shrink-0 items-center gap-gutter-sm border-b border-line bg-surface-low px-gutter-lg py-gutter-xs text-xs text-warning"
         >
           <span>
             「{activeTab.title}」{activeTab.unsupportedReason}，已暂停自动保存；覆盖保存会改写或丢失相关内容。
           </span>
           <button
-            className="ml-auto shrink-0 rounded border border-amber-300 px-2 py-0.5 font-medium hover:bg-amber-100"
+            className="ml-auto shrink-0 rounded border border-line bg-surface-lowest px-gutter-sm py-gutter-xs font-medium text-fg hover:bg-surface-container"
             onClick={() => void saveAsDraft(activeTab.id)}
           >
             另存为副本…
@@ -117,15 +94,15 @@ export function EditorPane({
         编辑区滚动容器：白纸容器靠 mx-auto 居中，靠内容自然撑高。
         有标签时渲染常驻的 TiptapEditor（切换标签不重建）；无标签时显示空态。
       */}
-      <div ref={scrollRef} className="mdp-editor-scroll min-h-0 flex-1 overflow-y-auto">
+      <div ref={scrollRef} className="mdp-editor-scroll flex-1 min-h-0 overflow-y-auto">
         <div
-          className="mdp-editor-paper mx-auto w-full bg-white min-h-[calc(100vh-74px)] shadow-sm"
+          className="mdp-editor-paper mx-auto w-full bg-surface-lowest"
           style={{ maxWidth: 'var(--editor-content-width)' }}
         >
           {editorMounted && activeTab ? (
             <Suspense
               fallback={
-                <div className="px-8 py-6 text-xs text-slate-400" role="status">
+                <div className="px-section py-gutter-xl text-xs text-fg-muted" role="status">
                   正在加载编辑器…
                 </div>
               }

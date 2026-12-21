@@ -1,6 +1,7 @@
 import type { Dispatch, MouseEvent, SetStateAction } from 'react'
 import type { NodeKind, TreeNode, Workspace } from '../types'
 import { FileTree } from './FileTree'
+import { PlusIcon, SettingsIcon } from './icons'
 
 export interface FileTreePaneProps {
   workspaces: Workspace[]
@@ -41,50 +42,53 @@ export function FileTreePane({
 }: FileTreePaneProps) {
   return (
     <aside
-      className="mdp-no-print flex shrink-0 flex-col bg-slate-50"
+      className="mdp-no-print flex shrink-0 flex-col bg-surface"
       style={{ width: leftWidth }}
     >
-      <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2">
-        <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+      <div className="flex shrink-0 items-center justify-between px-gutter-sm py-gutter-xs">
+        <span className="text-xs font-semibold tracking-wide text-fg-muted uppercase">
           工作区
         </span>
         <button
+          type="button"
           onClick={handleAddWorkspace}
-          className="flex h-6 w-6 items-center justify-center rounded text-lg text-slate-500 hover:bg-slate-200"
+          className="flex h-gutter-xl w-gutter-xl items-center justify-center rounded text-fg-muted hover:bg-surface-container hover:text-fg"
           title="添加本地文件夹"
         >
-          +
+          <PlusIcon className="h-gutter-lg w-gutter-lg" />
         </button>
       </div>
-      <FileTree
-        workspaces={workspaces}
-        trees={trees}
-        expanded={expanded}
-        selected={currentPath}
-        shortcutsEnabled={sidebarShortcutsEnabled}
-        onToggle={toggleExpand}
-        onSelect={(p) => queueOpenFile(p)}
-        onMenu={openMenu}
-        onMove={handleMove}
-        onRename={handleSidebarRename}
-        onDelete={(p) => void handleDelete(p, { confirmTrash: true })}
-      />
-      <div className="border-t border-slate-200 px-3 py-2">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <FileTree
+          workspaces={workspaces}
+          trees={trees}
+          expanded={expanded}
+          selected={currentPath}
+          shortcutsEnabled={sidebarShortcutsEnabled}
+          onToggle={toggleExpand}
+          onSelect={(p) => queueOpenFile(p)}
+          onMenu={openMenu}
+          onMove={handleMove}
+          onRename={handleSidebarRename}
+          onDelete={(p) => void handleDelete(p, { confirmTrash: true })}
+        />
+      </div>
+      <div className="shrink-0 border-t border-line p-gutter-sm">
         <button
+          type="button"
           onClick={() => setSettingsOpen(true)}
-          className="flex h-8 w-8 items-center justify-center rounded text-base text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+          className="flex w-full items-center gap-gutter-sm rounded px-gutter-sm py-gutter-xs text-sm text-fg-muted hover:bg-surface-low hover:text-fg"
           title="设置"
           aria-label="设置"
         >
-          <span aria-hidden="true" className="leading-none">
-            ⚙
-          </span>
+          <SettingsIcon className="h-gutter-lg w-gutter-lg shrink-0" />
+          <span>设置</span>
         </button>
       </div>
       {error ? (
-        <div className="flex items-start justify-between gap-2 border-t border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+        <div className="flex shrink-0 items-start justify-between gap-gutter-sm border-t border-line bg-surface-low px-gutter-sm py-gutter-xs text-xs text-danger">
           <span>{error}</span>
-          <button className="font-semibold" onClick={() => setError(null)}>
+          <button type="button" className="font-semibold" onClick={() => setError(null)}>
             ×
           </button>
         </div>

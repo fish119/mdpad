@@ -190,7 +190,7 @@ export function AppLayout({
 
   return (
     <div
-      className="mdp-app flex h-screen w-screen overflow-hidden bg-white text-slate-800"
+      className="mdp-app flex h-screen w-screen overflow-hidden bg-surface text-fg"
       style={{
         '--editor-font-family': editorFontStack,
         '--editor-content-width': `${contentWidthPercent}%`,

@@ -107,7 +107,7 @@ export const TabBar = memo(function TabBar({
         setDraggingId(start.id)
       }
       ev.preventDefault()
-      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[role=tab]')
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[role=tab][data-tab-id]')
       const overId = el?.getAttribute('data-tab-id') ?? null
       if (overId && overId !== start.id && dragOverIdRef.current !== overId) {
         dragOverIdRef.current = overId

@@ -4,12 +4,10 @@
 
 .mdp-editor {
   outline: none;
-  min-height: calc(100vh - 38px);
 }
 
 .mdp-editor .ProseMirror {
   outline: none;
-  min-height: calc(100vh - 38px);
   padding: 2.5rem 3rem 4rem;
   font-size: 16px;
   line-height: 1.75;

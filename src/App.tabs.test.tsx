@@ -148,9 +148,11 @@ async function openFile(path: string) {
 }
 
 const editorText = () => query('.ProseMirror')?.textContent ?? ''
+const tabListSelector = '[role=tablist][aria-label="已打开的标签"]'
+const tabSelector = `${tabListSelector} [role=tab]`
 const tabTitles = () =>
-  [...host.querySelectorAll('[role=tab]')].map((t) => t.textContent ?? '')
-const activeTitle = () => query('[role=tab][aria-selected=true]')?.textContent ?? null
+  [...host.querySelectorAll(tabSelector)].map((t) => t.textContent ?? '')
+const activeTitle = () => query(`${tabSelector}[aria-selected=true]`)?.textContent ?? null
 
 beforeEach(() => {
   ;(window as unknown as { requestAnimationFrame: (cb: () => void) => number }).requestAnimationFrame =
@@ -204,7 +206,6 @@ it('依次打开多个文件，正文随当前标签变化', async () => {
   expect(editorText()).toBe('AAAA')
   // 编辑器以空白构造后再载入正文：载入不能被当成用户输入，刚打开的文件不应是未保存状态
   expect(host.querySelector('[title="有未保存改动"]')).toBeNull()
-  expect(host.querySelector('[title="已保存"]')).not.toBeNull()
   await openFile(`${DIR}\\b.md`)
   expect(tabTitles()).toEqual(['a.md', 'b.md'])
   expect(activeTitle()).toContain('b.md')
@@ -221,7 +222,7 @@ it('点击标签切换：正文随之切换', async () => {
   await mountApp()
   await openFile(`${DIR}\\a.md`)
   await openFile(`${DIR}\\b.md`)
-  const firstTab = host.querySelectorAll<HTMLElement>('[role=tab]')[0]
+  const firstTab = host.querySelectorAll<HTMLElement>(tabSelector)[0]
   await act(async () => {
     firstTab!.querySelector('button')!.click()
   })
@@ -236,7 +237,7 @@ it('文件标签有未保存修改时点击另一标签不弹保存确认', asyn
   await openFile(`${DIR}\\a.md`)
   await openFile(`${DIR}\\b.md`)
   await act(async () => {
-    host.querySelectorAll<HTMLElement>('[role=tab]')[0]!.querySelector('button')!.click()
+    host.querySelectorAll<HTMLElement>(tabSelector)[0]!.querySelector('button')!.click()
   })
   await settle()
   expect(activeTitle()).toContain('a.md')
@@ -245,7 +246,7 @@ it('文件标签有未保存修改时点击另一标签不弹保存确认', asyn
     await makeDirtyWithFakeTimers()
     expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
     await act(async () => {
-      host.querySelectorAll<HTMLElement>('[role=tab]')[1]!.querySelector('button')!.click()
+      host.querySelectorAll<HTMLElement>(tabSelector)[1]!.querySelector('button')!.click()
     })
     await advanceFake(0)
     expect(host.textContent).not.toContain('保存未保存的更改？')
@@ -462,7 +463,7 @@ it('未保存确认弹窗打开时 Ctrl+N/O/S 均不执行', async () => {
   await mountApp()
   await openFile(`${DIR}\\a.md`)
   await makeDirty()
-  const closeBtn = host.querySelector<HTMLElement>('[role=tab] button[title="关闭标签"]')!
+  const closeBtn = host.querySelector<HTMLElement>(`${tabSelector} button[title="关闭标签"]`)!
   await act(async () => {
     closeBtn.click()
   })
@@ -483,7 +484,7 @@ it('标签关闭确认期间暂停自动保存：>500ms 不落盘，取消后 di
   try {
     await makeDirtyWithFakeTimers()
     const closeTab = () =>
-      query<HTMLElement>('[role=tab] button[title="关闭标签"]')!
+      query<HTMLElement>(`${tabSelector} button[title="关闭标签"]`)!
     await act(async () => {
       closeTab().click()
     })
@@ -520,7 +521,7 @@ it('标签关闭确认选「不保存」：零写盘直接关闭标签', async (
   await openFile(`${DIR}\\a.md`)
   await makeDirty()
   await act(async () => {
-    query<HTMLElement>('[role=tab] button[title="关闭标签"]')!.click()
+    query<HTMLElement>(`${tabSelector} button[title="关闭标签"]`)!.click()
   })
   await settle()
   const discard = [...host.querySelectorAll('button')].find((b) => b.textContent === '不保存')!
@@ -537,7 +538,7 @@ it('标签关闭确认选「保存」：先落盘再关闭标签', async () => {
   await openFile(`${DIR}\\a.md`)
   await makeDirty()
   await act(async () => {
-    query<HTMLElement>('[role=tab] button[title="关闭标签"]')!.click()
+    query<HTMLElement>(`${tabSelector} button[title="关闭标签"]`)!.click()
   })
   await settle()
   const save = [...host.querySelectorAll('button')].find((b) => b.textContent === '保存')!
@@ -928,7 +929,7 @@ async function appendTextFake(text: string) {
 
 async function clickTab(index: number) {
   await act(async () => {
-    host.querySelectorAll<HTMLElement>('[role=tab]')[index]!.querySelector('button')!.click()
+    host.querySelectorAll<HTMLElement>(tabSelector)[index]!.querySelector('button')!.click()
   })
   // 切换本身同步载入内容，只需等 rAF 兜底的滚动恢复落地
   await act(async () => {
@@ -939,7 +940,7 @@ async function clickTab(index: number) {
 
 async function clickTabFake(index: number) {
   await act(async () => {
-    host.querySelectorAll<HTMLElement>('[role=tab]')[index]!.querySelector('button')!.click()
+    host.querySelectorAll<HTMLElement>(tabSelector)[index]!.querySelector('button')!.click()
   })
   await advanceFake(0)
   await advanceFake(0)
@@ -984,7 +985,7 @@ it('文件标签与草稿标签往返切换 5 次：Markdown 正文、dirty 与 
     expect(fsState.writeCalls).toBe(1)
     expect(Object.keys(written)).toEqual([`${DIR}\\a.md`])
     await clickTabFake(0)
-    expect(host.querySelector('[title="已保存"]')).not.toBeNull()
+    expect(host.querySelector('[title="有未保存改动"]')).toBeNull()
     await clickTabFake(1)
     expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
   } finally {
@@ -1086,10 +1087,10 @@ it('普通文件标签防抖内切走并在另一标签打字：旧文件写旧�
     // 旧文件保存完成后 dirty 正确清除，新标签内容保持
     await clickTabFake(0)
     expect(liveEditor().getMarkdown()).toBe('# A\n\nAAA!')
-    expect(host.querySelector('[title="已保存"]')).not.toBeNull()
+    expect(host.querySelector('[title="有未保存改动"]')).toBeNull()
     await clickTabFake(1)
     expect(liveEditor().getMarkdown()).toBe('# B\n\nBBB?')
-    expect(host.querySelector('[title="已保存"]')).not.toBeNull()
+    expect(host.querySelector('[title="有未保存改动"]')).toBeNull()
   } finally {
     vi.useRealTimers()
   }
@@ -1193,7 +1194,7 @@ it('后台文件标签防抖任务遇关闭草稿标签放弃后仍自动落盘'
     })
     await advanceFake(0)
     await appendTextFake('草稿正文')
-    const draftClose = host.querySelectorAll<HTMLElement>('[role=tab]')[1]!
+    const draftClose = host.querySelectorAll<HTMLElement>(tabSelector)[1]!
       .querySelector<HTMLElement>('button[title="关闭标签"]')!
     await act(async () => {
       draftClose.click()
@@ -1221,7 +1222,7 @@ it('B5：拖拽标签重排并持久化新顺序', async () => {
   await openFile(`${DIR}\\b.md`)
   await openFile(`${DIR}\\c.md`)
   openTabsCalls.length = 0
-  const rows = [...host.querySelectorAll<HTMLElement>('[role=tab]')]
+  const rows = [...host.querySelectorAll<HTMLElement>(tabSelector)]
   // happy-dom 布局为零尺寸：用 elementFromPoint 桩模拟指针落在 c.md 行上
   const originalFromPoint = document.elementFromPoint.bind(document)
   document.elementFromPoint = () => rows[2]
@@ -1249,7 +1250,7 @@ it('B5：未超阈值的按下抬起仍是普通点击切换', async () => {
   await mountApp()
   await openFile(`${DIR}\\a.md`)
   await openFile(`${DIR}\\b.md`)
-  const rowA = host.querySelectorAll<HTMLElement>('[role=tab]')[0]!
+  const rowA = host.querySelectorAll<HTMLElement>(tabSelector)[0]!
   await act(async () => {
     rowA.dispatchEvent(
       new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 10, clientY: 10 }),
@@ -1268,7 +1269,7 @@ it('B5：中键关闭标签且脏标签保留关闭确认', async () => {
   await mountApp()
   await openFile(`${DIR}\\a.md`)
   await openFile(`${DIR}\\b.md`)
-  const rowA = host.querySelectorAll<HTMLElement>('[role=tab]')[0]!
+  const rowA = host.querySelectorAll<HTMLElement>(tabSelector)[0]!
   await act(async () => {
     rowA.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }))
   })
@@ -1276,7 +1277,7 @@ it('B5：中键关闭标签且脏标签保留关闭确认', async () => {
   expect(tabTitles()).toEqual(['b.md'])
 
   await makeDirty()
-  const rowB = host.querySelector<HTMLElement>('[role=tab]')!
+  const rowB = host.querySelector<HTMLElement>(tabSelector)!
   await act(async () => {
     rowB.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }))
   })
@@ -1295,7 +1296,7 @@ it('B5：右键菜单仅两项且关闭/关闭其他生效', async () => {
   await openFile(`${DIR}\\a.md`)
   await openFile(`${DIR}\\b.md`)
   await openFile(`${DIR}\\c.md`)
-  const rows = [...host.querySelectorAll<HTMLElement>('[role=tab]')]
+  const rows = [...host.querySelectorAll<HTMLElement>(tabSelector)]
   await act(async () => {
     rows[1].dispatchEvent(
       new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 40 }),
@@ -1313,7 +1314,7 @@ it('B5：右键菜单仅两项且关闭/关闭其他生效', async () => {
   expect(tabTitles()).toEqual(['b.md'])
   expect(activeTitle()).toContain('b.md')
 
-  const rowB = host.querySelector<HTMLElement>('[role=tab]')!
+  const rowB = host.querySelector<HTMLElement>(tabSelector)!
   await act(async () => {
     rowB.dispatchEvent(
       new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 40 }),
@@ -1324,7 +1325,7 @@ it('B5：右键菜单仅两项且关闭/关闭其他生效', async () => {
   })
   await settle()
   expect(tabTitles()).toEqual([])
-  expect(query('[role=tablist]')).toBeNull()
+  expect(query(tabListSelector)).toBeNull()
 })
 
 // B5：关闭其他遇到脏标签仍弹确认，取消不关闭，确认后关闭其他
@@ -1335,7 +1336,7 @@ it('B5：关闭其他遇到脏标签弹确认，取消保留、确认后关闭',
   vi.useFakeTimers()
   try {
     await makeDirtyWithFakeTimers()
-    const rowA = () => host.querySelectorAll<HTMLElement>('[role=tab]')[0]!
+    const rowA = () => host.querySelectorAll<HTMLElement>(tabSelector)[0]!
     const openMenu = async () => {
       await act(async () => {
         rowA().dispatchEvent(

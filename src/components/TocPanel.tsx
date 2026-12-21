@@ -75,14 +75,14 @@ export function TocPanel({ items, activeId, onJump }: Props) {
 
   if (items.length === 0) {
     return (
-      <div className="px-3 py-4 text-sm text-slate-400 select-none">
+      <div className="px-gutter-sm py-gutter-lg text-sm text-fg-muted select-none">
         暂无标题，正文添加 H1~H4 后会实时显示
       </div>
     )
   }
 
   return (
-    <nav className="px-2 py-1.5">
+    <nav className="px-gutter-sm py-gutter-xs">
       {items.map((item, idx) => {
         if (isHiddenByCollapse(idx)) return null
         const collapsedThis = collapsed.has(item.id)
@@ -92,18 +92,18 @@ export function TocPanel({ items, activeId, onJump }: Props) {
         const indent = (item.level - 1) * 16
         // 圆点样式：有子节点且已折叠 → 实心圆；否则空心圆
         const dotClass = hasSub && !collapsedThis
-          ? 'text-slate-300'           // 有后代但展开中，圆变淡
+          ? 'text-fg-muted'            // 有后代但展开中，圆变淡
           : hasSub && collapsedThis
-            ? 'text-slate-600'          // 有后代且折叠，圆变深表示"可展开"
-            : 'text-slate-300'          // 叶子节点（没有后代），淡色
+            ? 'text-fg'                 // 有后代且折叠，圆变深表示"可展开"
+            : 'text-fg-muted'           // 叶子节点（没有后代），淡色
 
         return (
           <div
             key={item.id}
-            className={`group flex items-center gap-2 rounded-md cursor-pointer px-2 py-1 text-sm leading-relaxed select-none ${
+            className={`group flex items-center gap-gutter-sm rounded cursor-pointer px-gutter-sm py-gutter-xs text-sm leading-relaxed select-none ${
               isActive
-                ? 'bg-slate-100 text-slate-900 font-medium'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                ? 'bg-surface-low text-fg font-medium'
+                : 'text-fg-muted hover:bg-surface-low hover:text-fg'
             }`}
             style={{ paddingLeft: indent + 8 }}
           >
@@ -121,7 +121,7 @@ export function TocPanel({ items, activeId, onJump }: Props) {
             >
               {hasSub && collapsedThis ? (
                 // 实心圆（已折叠、有后代）：点击展开
-                <svg viewBox="0 0 16 16" width="9" height="9" className="text-slate-700">
+                <svg viewBox="0 0 16 16" width="9" height="9" className="text-fg">
                   <circle cx="8" cy="8" r="4" fill="currentColor" />
                 </svg>
               ) : (

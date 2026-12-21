@@ -23,7 +23,7 @@ function Chevron({ open }: { open: boolean }) {
       viewBox="0 0 16 16"
       width="12"
       height="12"
-      className={`shrink-0 text-slate-400 transition-transform ${open ? 'rotate-90' : ''}`}
+      className={`shrink-0 text-fg-muted transition-transform ${open ? 'rotate-90' : ''}`}
     >
       <path
         d="M6 4l4 4-4 4"
@@ -43,7 +43,7 @@ function FolderIcon({ root = false }: { root?: boolean }) {
       viewBox="0 0 16 16"
       width="14"
       height="14"
-      className={`shrink-0 ${root ? 'text-sky-500' : 'text-amber-500'}`}
+      className={`shrink-0 ${root ? 'text-primary' : 'text-secondary'}`}
     >
       <path
         d="M1.5 3A1.5 1.5 0 0 1 3 1.5h3l2 2H13A1.5 1.5 0 0 1 14.5 5v7A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12V3z"
@@ -55,7 +55,7 @@ function FolderIcon({ root = false }: { root?: boolean }) {
 
 function FileIcon() {
   return (
-    <svg viewBox="0 0 16 16" width="14" height="14" className="shrink-0 text-slate-400">
+    <svg viewBox="0 0 16 16" width="14" height="14" className="shrink-0 text-fg-muted">
       <path
         d="M4 1.5h5l3 3V13a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 2 13V3a1.5 1.5 0 0 1 2-1.5z"
         fill="none"
@@ -106,10 +106,10 @@ export function FileTree({
 
   function rowClass(isSelected: boolean, isDropTarget: boolean, isDragging: boolean) {
     let cls =
-      'flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-sm select-none outline-none focus:bg-emerald-50 focus:ring-1 focus:ring-emerald-400 '
-    if (isDropTarget) cls += 'bg-emerald-200 ring-1 ring-emerald-400 '
-    else if (isSelected) cls += 'bg-emerald-100 '
-    else cls += 'hover:bg-slate-100 '
+      'flex cursor-pointer items-center gap-gutter-sm rounded px-gutter-sm py-gutter-xs text-sm select-none outline-none focus:ring-1 focus:ring-primary '
+    if (isDropTarget) cls += 'bg-surface-low text-fg ring-1 ring-primary '
+    else if (isSelected) cls += 'bg-primary-container text-on-primary-container '
+    else cls += 'text-fg hover:bg-surface-low '
     if (isDragging) cls += 'opacity-40'
     return cls
   }
@@ -163,11 +163,15 @@ export function FileTree({
           }
           onDrop={node.isDir ? (e) => handleDrop(e, node.path) : undefined}
         >
-          <span className="flex w-3 shrink-0 items-center justify-center">
+          <span
+            aria-hidden="true"
+            className={`h-gutter-lg w-0.5 shrink-0 rounded-full ${isSelected ? 'bg-primary' : ''}`}
+          />
+          <span className="flex w-gutter-md shrink-0 items-center justify-center">
             {node.isDir && hasChildren ? <Chevron open={isExpanded} /> : null}
           </span>
           {node.isDir ? <FolderIcon /> : <FileIcon />}
-          <span className="truncate text-slate-700">{node.name}</span>
+          <span className="truncate">{node.name}</span>
         </div>
         {node.isDir && isExpanded && node.children
           ? node.children.map((child) => renderNode(child, depth + 1))
@@ -177,15 +181,17 @@ export function FileTree({
   }
 
   return (
-    <div className="flex-1 overflow-auto px-2 py-2">
+    <div className="px-gutter-sm py-gutter-sm">
       {workspaces.map((ws) => {
         const wsExpanded = expanded.has(ws.path)
         const isDropTarget = dropTarget === ws.path
         return (
           <div key={ws.path}>
             <div
-              className={`flex cursor-pointer items-center gap-1 rounded px-1 py-1 text-sm font-medium select-none ${
-                isDropTarget ? 'bg-emerald-200 ring-1 ring-emerald-400' : 'hover:bg-slate-100'
+              className={`flex cursor-pointer items-center gap-gutter-sm rounded px-gutter-sm py-gutter-xs text-sm font-medium select-none ${
+                isDropTarget
+                  ? 'bg-surface-low text-fg ring-1 ring-primary'
+                  : 'text-fg hover:bg-surface-low'
               }`}
               title={ws.path}
               onClick={() => onToggle(ws.path)}
@@ -201,18 +207,18 @@ export function FileTree({
               }}
               onDrop={(e) => handleDrop(e, ws.path)}
             >
-              <span className="flex w-3 shrink-0 items-center justify-center">
+              <span className="flex w-gutter-md shrink-0 items-center justify-center">
                 <Chevron open={wsExpanded} />
               </span>
               <FolderIcon root />
-              <span className="truncate text-slate-800">{ws.name}</span>
+              <span className="truncate">{ws.name}</span>
             </div>
             {wsExpanded ? (trees[ws.path] ?? []).map((node) => renderNode(node, 1)) : null}
           </div>
         )
       })}
       {workspaces.length === 0 ? (
-        <p className="px-2 py-6 text-center text-xs text-slate-400">
+        <p className="px-gutter-sm py-gutter-xl text-center text-xs text-fg-muted">
           尚未添加工作区，点击右上角「+」添加本地文件夹
         </p>
       ) : null}
