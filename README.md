@@ -1,5 +1,7 @@
 # 马克本 (MDPad)
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 纯本地、轻量高效、零 C 盘占用的 Windows 便携版 Markdown 编辑器
 
 ---
