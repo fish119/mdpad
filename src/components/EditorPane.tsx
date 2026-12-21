@@ -84,6 +84,7 @@ export function EditorPane({
           onClose={(id) => void handleCloseTab(id)}
           onReorder={handleReorderTabs}
           onCloseOthers={(id) => void handleCloseOthers(id)}
+          onNewDraft={() => void handleNewDraft()}
         />
       ) : null}
 

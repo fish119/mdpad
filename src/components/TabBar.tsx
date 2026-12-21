@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import type { Tab } from '../types'
+import { CloseIcon, PlusIcon } from './icons'
 
 interface Props {
   tabs: Tab[]
@@ -9,6 +10,7 @@ interface Props {
   onClose: (id: string) => void
   onReorder: (fromId: string, toId: string) => void
   onCloseOthers: (keepId: string) => void
+  onNewDraft: () => void
 }
 
 interface TabMenuState {
@@ -36,6 +38,7 @@ export const TabBar = memo(function TabBar({
   onClose,
   onReorder,
   onCloseOthers,
+  onNewDraft,
 }: Props) {
   const [menu, setMenu] = useState<TabMenuState | null>(null)
   const [draggingId, setDraggingId] = useState<string | null>(null)
@@ -141,7 +144,7 @@ export const TabBar = memo(function TabBar({
       <div
         role="tablist"
         aria-label="已打开的标签"
-        className="mdp-no-print flex h-9 shrink-0 select-none items-stretch overflow-x-auto overflow-y-hidden border-b border-slate-200 bg-slate-100"
+        className="mdp-no-print flex h-10 shrink-0 select-none items-end gap-1 overflow-x-auto overflow-y-hidden bg-surface px-2 pt-2"
       >
         {tabs.map((tab) => {
           const active = tab.id === activeId
@@ -173,10 +176,12 @@ export const TabBar = memo(function TabBar({
                 setMenu({ x: e.clientX, y: e.clientY, tabId: tab.id })
               }}
               className={
-                'group flex h-9 w-44 shrink-0 items-center gap-1 border-r border-slate-200 px-2 text-xs transition-colors ' +
-                (active ? 'bg-white text-slate-900' : 'text-slate-500 hover:bg-white/60 hover:text-slate-700') +
+                'group flex h-8 w-44 shrink-0 items-center gap-1.5 rounded-t-md border-x border-t px-2.5 text-xs transition-colors ' +
+                (active
+                  ? 'border-line bg-surface-lowest text-fg'
+                  : 'border-transparent text-fg-muted hover:bg-surface-low hover:text-fg') +
                 (draggingId === tab.id ? ' opacity-40' : '') +
-                (dragOverId === tab.id ? ' outline outline-2 -outline-offset-2 outline-emerald-400' : '')
+                (dragOverId === tab.id ? ' outline outline-2 -outline-offset-2 outline-primary' : '')
               }
             >
               <button
@@ -191,13 +196,13 @@ export const TabBar = memo(function TabBar({
                 title={title}
                 className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 self-stretch text-left outline-none"
               >
-                <span
-                  aria-hidden
-                  className={
-                    'h-1.5 w-1.5 shrink-0 rounded-full ' +
-                    (tab.dirty ? 'bg-amber-400' : 'bg-transparent')
-                  }
-                />
+                {tab.dirty ? (
+                  <span
+                    aria-hidden
+                    title="未保存修改"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary"
+                  />
+                ) : null}
                 <span className="truncate">{tab.title}</span>
               </button>
               <button
@@ -208,33 +213,35 @@ export const TabBar = memo(function TabBar({
                 }}
                 title="关闭标签"
                 aria-label={`关闭 ${tab.title}`}
-                className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-slate-400 opacity-0 transition-opacity hover:bg-slate-200 hover:text-slate-700 group-hover:opacity-100 group-aria-selected:opacity-100"
+                className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-fg-muted opacity-0 transition-opacity hover:bg-surface-container hover:text-fg group-hover:opacity-100 group-aria-selected:opacity-100"
               >
-                <svg viewBox="0 0 12 12" className="h-3 w-3" aria-hidden>
-                  <path
-                    d="M2.5 2.5l7 7M9.5 2.5l-7 7"
-                    stroke="currentColor"
-                    strokeWidth="1.2"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                <CloseIcon className="h-3 w-3" />
               </button>
             </div>
           )
         })}
+        <button
+          type="button"
+          aria-label="新建草稿 (Ctrl+N)"
+          title="新建草稿 (Ctrl+N)"
+          onClick={() => onNewDraft()}
+          className="flex h-8 w-7 shrink-0 cursor-pointer items-center justify-center self-end rounded-sm text-fg-muted transition-colors hover:bg-surface-low hover:text-fg"
+        >
+          <PlusIcon className="h-4 w-4" />
+        </button>
       </div>
       {menu ? (
         <div
           role="menu"
           aria-label="标签操作"
-          className="fixed z-50 min-w-28 rounded border border-slate-200 bg-white py-1 text-xs text-slate-700 shadow-lg"
+          className="fixed z-50 min-w-28 rounded border border-line bg-surface-lowest py-1 text-xs text-fg shadow-lg"
           style={{ left: menu.x, top: menu.y }}
           onMouseDown={(e) => e.stopPropagation()}
         >
           <button
             type="button"
             role="menuitem"
-            className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left hover:bg-slate-100"
+            className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left hover:bg-surface-low"
             onClick={() => {
               const id = menu.tabId
               setMenu(null)
@@ -246,7 +253,7 @@ export const TabBar = memo(function TabBar({
           <button
             type="button"
             role="menuitem"
-            className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left hover:bg-slate-100"
+            className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left hover:bg-surface-low"
             onClick={() => {
               const id = menu.tabId
               setMenu(null)
