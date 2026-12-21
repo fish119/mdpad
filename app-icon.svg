@@ -1,14 +1,45 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#27292E"/>
-      <stop offset="100%" stop-color="#121316"/>
+    <!-- Windows 11 Fluent Cobalt Base -->
+    <linearGradient id="fluent-cobalt" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#1967A8"/>
+      <stop offset="55%" stop-color="#0F548C"/>
+      <stop offset="100%" stop-color="#003C6A"/>
     </linearGradient>
+
+    <!-- Subtle Top-Light Sheen -->
+    <linearGradient id="top-sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.20"/>
+      <stop offset="42%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Soft Shadow for Glyph -->
+    <filter id="glyph-shadow" x="-12%" y="-12%" width="124%" height="128%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#001B33" flood-opacity="0.28"/>
+    </filter>
   </defs>
-  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#bg1)"/>
-  <rect x="67" y="67" width="890" height="890" rx="205" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="6"/>
-  <rect x="256" y="208" width="512" height="608" rx="60" fill="#FAFAFA"/>
-  <path d="M 368 488 L 368 328 L 512 456 L 656 328 L 656 488" fill="none" stroke="#18181B" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="340" y="592" width="344" height="44" rx="22" fill="#A1A1AA"/>
-  <rect x="340" y="672" width="228" height="44" rx="22" fill="#D4D4D8"/>
+
+  <!-- Outer WinUI Squircle -->
+  <rect x="64" y="64" width="896" height="896" rx="212" fill="url(#fluent-cobalt)"/>
+  <rect x="64" y="64" width="896" height="896" rx="212" fill="url(#top-sheen)"/>
+  <rect x="67" y="67" width="890" height="890" rx="209" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="6"/>
+
+  <!-- Scheme B "edit_note" Motif: 3 Clean Text Lines + Diagonal Pen -->
+  <g filter="url(#glyph-shadow)">
+    <!-- Three Horizontal Note Lines -->
+    <rect x="244" y="292" width="440" height="64" rx="32" fill="#FFFFFF"/>
+    <rect x="244" y="432" width="440" height="64" rx="32" fill="#FFFFFF"/>
+    <rect x="244" y="572" width="260" height="64" rx="32" fill="#FFFFFF" fill-opacity="0.92"/>
+
+    <!-- Crisp 45-deg Pen on Bottom-Right -->
+    <g transform="translate(656, 614) rotate(-45)">
+      <!-- Pen Nib -->
+      <path d="M -116 -34 L -178 0 L -116 34 Z" fill="#DCE9F9"/>
+      <!-- Pen Body -->
+      <rect x="-108" y="-34" width="188" height="68" rx="10" fill="#FFFFFF"/>
+      <!-- Pen Cap -->
+      <rect x="92" y="-34" width="44" height="68" rx="14" fill="#DCE9F9"/>
+    </g>
+  </g>
 </svg>
