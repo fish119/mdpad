@@ -71,6 +71,8 @@ pub fn run() {
             fs::set_editor_font_family,
             fs::get_editor_content_width_percent,
             fs::set_editor_content_width_percent,
+            fs::get_theme_mode,
+            fs::set_theme_mode,
             fs::get_open_tabs,
             fs::set_open_tabs,
             search::search_workspace_text,

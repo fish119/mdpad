@@ -119,6 +119,16 @@ export function exitApp(): Promise<void> {
   return invoke('exit_app')
 }
 
+export type ThemeMode = 'system' | 'light' | 'dark'
+
+export function getThemeMode(): Promise<ThemeMode> {
+  return invoke('get_theme_mode')
+}
+
+export function setThemeMode(mode: ThemeMode): Promise<ThemeMode> {
+  return invoke('set_theme_mode', { mode })
+}
+
 export function errMsg(e: unknown): string {
   if (typeof e === 'string') return e
   if (e instanceof Error) return e.message

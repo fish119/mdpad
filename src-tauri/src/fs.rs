@@ -26,6 +26,9 @@ struct AppConfig {
     /// 上次的当前标签路径；冷启动无传参时定位到该标签。
     #[serde(default)]
     active_tab_path: Option<String>,
+    /// v1.0.8 主题偏好：system / light / dark；缺省或非法值按 system 处理。
+    #[serde(default)]
+    theme_mode: Option<String>,
     /// v1.0.1 遗留字段：仅用于读取旧配置，启动时迁移为单个活动标签后不再写回。
     #[serde(default, skip_serializing)]
     last_open_file: Option<String>,
@@ -357,6 +360,32 @@ pub fn set_editor_content_width_percent(percent: u8) -> Result<u8, String> {
         config.editor_content_width_percent = Some(percent);
     })?;
     Ok(percent)
+}
+
+/// 规范化主题偏好：仅接受 system / light / dark，其余（缺失、空串、未知值）一律回退 system。
+fn normalize_theme_mode(mode: Option<&str>) -> &'static str {
+    match mode {
+        Some("light") => "light",
+        Some("dark") => "dark",
+        _ => "system",
+    }
+}
+
+#[tauri::command]
+pub fn get_theme_mode() -> Result<String, String> {
+    with_config(|config| normalize_theme_mode(config.theme_mode.as_deref()).to_string())
+}
+
+#[tauri::command]
+pub fn set_theme_mode(mode: String) -> Result<String, String> {
+    let mode = match mode.as_str() {
+        "system" | "light" | "dark" => mode,
+        _ => return Err(format!("无效的主题模式：{mode}")),
+    };
+    update_config(|config| {
+        config.theme_mode = Some(mode.clone());
+    })?;
+    Ok(mode)
 }
 
 // ---------------------------------------------------------------------------
@@ -742,8 +771,9 @@ pub fn write_file(
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_READ_FILE_SIZE, is_case_only_rename, normalize_path, path_compare_key, paths_equal,
-        read_file, rename_entry_impl, resolve_renamed_name, unique_rename_temp_path,
+        AppConfig, MAX_READ_FILE_SIZE, is_case_only_rename, normalize_path, normalize_theme_mode,
+        path_compare_key, paths_equal, read_file, rename_entry_impl, resolve_renamed_name,
+        unique_rename_temp_path,
     };
     use crate::watcher::WatcherState;
     use std::fs;
@@ -971,5 +1001,23 @@ mod tests {
         assert!(rename_entry_impl(&a.to_string_lossy(), "..", &state).is_err());
         assert!(rename_entry_impl(&a.to_string_lossy(), "a/b", &state).is_err());
         cleanup_temp_dir(&dir);
+    }
+
+    #[test]
+    fn normalize_theme_mode_falls_back_to_system() {
+        assert_eq!(normalize_theme_mode(Some("system")), "system");
+        assert_eq!(normalize_theme_mode(Some("light")), "light");
+        assert_eq!(normalize_theme_mode(Some("dark")), "dark");
+        assert_eq!(normalize_theme_mode(Some("blue")), "system");
+        assert_eq!(normalize_theme_mode(Some("")), "system");
+        assert_eq!(normalize_theme_mode(None), "system");
+    }
+
+    #[test]
+    fn old_config_without_theme_mode_reads_system() {
+        let config: AppConfig =
+            serde_json::from_str(r#"{"workspaces":[]}"#).expect("旧配置应可解析");
+        assert_eq!(normalize_theme_mode(config.theme_mode.as_deref()), "system");
+        assert!(config.workspaces.is_empty());
     }
 }
