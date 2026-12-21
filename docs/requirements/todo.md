@@ -1,8 +1,8 @@
 # todo（只记还没做的）
 
-## 当前版本（v1.0.7，冻结范围见 docs/releases/v1.0.7.md）
+## 当前版本（v1.0.8，冻结范围见 docs/releases/v1.0.8.md）
 
-- （空：v1.0.7 冻结范围见 `docs/releases/v1.0.7.md`；开发中发现的候选进留池）
+- （空：v1.0.8 冻结范围见 `docs/releases/v1.0.8.md`；开发中发现的候选进留池）
 
 ## 留池
 

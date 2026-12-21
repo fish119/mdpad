@@ -45,12 +45,3 @@ cargo tauri dev
 # 构建独立便携版 .exe（不生成安装包）
 cargo tauri build --no-bundle
 ```
-
----
-
-## 🗺️ 后续迭代计划（V2 Backlog）
-
-- 本地图片粘贴自动存盘至同级目录
-- 深色 / 浅色主题跟随系统与无边框现代标题栏
-- `Ctrl+P` 全局文件名快搜与跨工作区全文检索
-- 导出 PDF / HTML 及可选的新版本检查更新
