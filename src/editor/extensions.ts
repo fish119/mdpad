@@ -7,6 +7,7 @@ import { TableKit } from '@tiptap/extension-table'
 import { ImagePlaceholder } from '../extensions/imagePlaceholder'
 import { TableInputRule } from '../extensions/tableInputRule'
 import { lowlight } from './highlightLanguages'
+import { createCodeBlockView } from './codeBlockView'
 
 /**
  * 扩展配置严格对齐 Tiptap v3 官方 Markdown Demo 的组合方式：
@@ -35,6 +36,11 @@ export const extensions = [
     // 代码块内 Tab / Shift+Tab 以 4 空格缩进 / 反缩进；非代码块不拦截
     enableTabIndentation: true,
     tabSize: 4,
+  }).extend({
+    // 代码块悬停工具栏（语言切换 + 一键复制）：原生 DOM NodeView
+    addNodeView() {
+      return createCodeBlockView
+    },
   }),
   Code.extend({ excludes: '' }),
   Markdown,

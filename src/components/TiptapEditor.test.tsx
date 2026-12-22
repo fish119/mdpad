@@ -1082,3 +1082,134 @@ it('高亮装饰不进入保存的 Markdown 与剪贴板，语言名原样往返
   expect(clipboard.dom.querySelector('[class*="hljs-"]')).toBeNull()
   await t.unmount()
 })
+
+// ==========================================================================
+// T2：代码块语言切换与一键复制（原生 DOM NodeView 悬停工具栏）
+// ==========================================================================
+
+/** 取第一个代码块 NodeView 的固定结构：wrapper > header(工具栏) + pre > code(内容区) */
+function codeBlockParts() {
+  const block = document.querySelector('.ProseMirror .mdp-code-block') as HTMLElement
+  const header = block.children[0] as HTMLElement
+  const pre = block.children[1] as HTMLElement
+  const code = pre.children[0] as HTMLElement
+  const select = header.querySelector('select.mdp-code-language') as HTMLSelectElement
+  const copy = header.querySelector('button.mdp-code-copy') as HTMLButtonElement
+  return { block, header, pre, code, select, copy }
+}
+
+function changeLanguage(select: HTMLSelectElement, value: string) {
+  select.value = value
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+it('代码块渲染为原生 NodeView：header 工具栏 + pre>code 内容区', async () => {
+  const t = setup()
+  await t.mount('```javascript\nconst answer = 42\n```')
+  const { block, header, pre, code, select, copy } = codeBlockParts()
+  expect(block.parentElement?.classList.contains('ProseMirror')).toBe(true)
+  expect(header.parentElement).toBe(block)
+  expect(pre.parentElement).toBe(block)
+  expect(code.parentElement).toBe(pre)
+  expect(header.getAttribute('contenteditable')).toBe('false')
+  expect(header.classList.contains('mdp-no-print')).toBe(true)
+  expect(select.tagName).toBe('SELECT')
+  expect(copy.tagName).toBe('BUTTON')
+  expect(select.value).toBe('javascript')
+  expect([...select.options].map((o) => o.value)).toContain('')
+  expect(code.textContent).toBe('const answer = 42')
+  await t.unmount()
+})
+
+it('切换语言即时重算高亮、同步围栏语言，一次撤销还原', async () => {
+  const t = setup()
+  await t.mount('```\nconst answer = 42\n```\n\npara')
+  const ed = t.handle()!.getEditor()!
+  const { select } = codeBlockParts()
+  const editorDom = document.querySelector('.ProseMirror')!
+  expect(hljsSpans(editorDom)).toHaveLength(0)
+  await act(async () => {
+    ed.commands.setTextSelection(ed.state.doc.content.size - 1)
+  })
+  expect(ed.state.selection.$from.parent.type.name).toBe('paragraph')
+  await act(async () => {
+    changeLanguage(select, 'javascript')
+  })
+  expect(ed.state.doc.firstChild?.attrs.language).toBe('javascript')
+  expect(ed.state.selection.$from.parent.type.name).toBe('codeBlock')
+  expect(hljsSpans(editorDom).length).toBeGreaterThan(0)
+  expect(ed.getMarkdown().startsWith('```javascript\nconst answer = 42\n```')).toBe(true)
+  await act(async () => {
+    ed.commands.undo()
+  })
+  expect(ed.state.doc.firstChild?.attrs.language).toBeNull()
+  expect(ed.getMarkdown().startsWith('```\nconst answer = 42\n```')).toBe(true)
+  await t.unmount()
+})
+
+it('未注册语言（lua）下拉保留原值，正文变更后也不丢失', async () => {
+  const t = setup()
+  await t.mount('```lua\nprint(1)\n```')
+  const ed = t.handle()!.getEditor()!
+  const { select } = codeBlockParts()
+  expect(ed.state.doc.firstChild?.attrs.language).toBe('lua')
+  expect(select.value).toBe('lua')
+  expect([...select.options].some((o) => o.value === 'lua')).toBe(true)
+  expect(hljsSpans(document.querySelector('.ProseMirror')!)).toHaveLength(0)
+  await act(async () => {
+    ed.commands.insertContentAt(1, 'x')
+  })
+  expect(select.value).toBe('lua')
+  expect(ed.state.doc.firstChild?.attrs.language).toBe('lua')
+  await t.unmount()
+})
+
+it('复制写入 node.textContent，「已复制」不触发事务，1.5s 后复原', async () => {
+  const { writeText } = mockClipboard()
+  const t = setup()
+  await t.mount('```javascript\nconst a = 1\nconst b = 2\n```')
+  const ed = t.handle()!.getEditor()!
+  const { copy } = codeBlockParts()
+  const onTransaction = vi.fn()
+  ed.on('transaction', onTransaction)
+  vi.useFakeTimers()
+  try {
+    await act(async () => {
+      copy.click()
+      await Promise.resolve()
+    })
+    expect(writeText).toHaveBeenCalledWith('const a = 1\nconst b = 2')
+    expect(copy.textContent).toBe('已复制')
+    expect(onTransaction).not.toHaveBeenCalled()
+    expect(hljsSpans(document.querySelector('.ProseMirror')!).length).toBeGreaterThan(0)
+    await act(async () => {
+      vi.advanceTimersByTime(1500)
+    })
+    expect(copy.textContent).toBe('复制')
+  } finally {
+    vi.useRealTimers()
+    ed.off('transaction', onTransaction)
+    await t.unmount()
+  }
+})
+
+it('工具栏按键不穿透 ProseMirror，不改写正文', async () => {
+  const t = setup()
+  await t.mount('```javascript\nconst a = 1\n```')
+  const ed = t.handle()!.getEditor()!
+  const { select, copy } = codeBlockParts()
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+  })
+  const before = ed.state.doc.toJSON()
+  const mdBefore = ed.getMarkdown()
+  await act(async () => {
+    pressKey(select, { key: 'Backspace' })
+    pressKey(select, { key: 'Enter' })
+    pressKey(copy, { key: 'Backspace' })
+    pressKey(copy, { key: 'Enter' })
+  })
+  expect(ed.state.doc.toJSON()).toEqual(before)
+  expect(ed.getMarkdown()).toBe(mdBefore)
+  await t.unmount()
+})

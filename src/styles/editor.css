@@ -90,6 +90,56 @@
   font-size: inherit;
 }
 
+/* 代码块 NodeView 外壳与悬停工具栏（绝对定位覆盖右上角，不参与布局、不引起跳动） */
+.mdp-editor .ProseMirror .mdp-code-block {
+  position: relative;
+  margin: 1rem 0;
+}
+.mdp-editor .ProseMirror .mdp-code-block pre {
+  margin: 0;
+}
+.mdp-editor .ProseMirror .mdp-code-header {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 90ms ease-out, visibility 90ms ease-out;
+}
+.mdp-editor .ProseMirror .mdp-code-block:hover .mdp-code-header {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+.mdp-editor .ProseMirror .mdp-code-header select,
+.mdp-editor .ProseMirror .mdp-code-header button {
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--fg-muted);
+  background: var(--surface-low);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.1rem 0.45rem;
+  cursor: pointer;
+}
+.mdp-editor .ProseMirror .mdp-code-header select:hover,
+.mdp-editor .ProseMirror .mdp-code-header button:hover {
+  color: var(--fg);
+  border-color: var(--line-strong);
+  background: var(--surface-container);
+}
+.mdp-editor .ProseMirror .mdp-code-header select:focus-visible,
+.mdp-editor .ProseMirror .mdp-code-header button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
 /* 分割线 */
 .mdp-editor .ProseMirror hr {
   border: none;
