@@ -21,5 +21,9 @@ Thumbs.db
 logs/
 .screenshots/
 .trae-html-share-packages/
+
 # DeepSeek Harness 本地目录
 .dsh/
+
+# 文档临时目录
+docs/tmp/
