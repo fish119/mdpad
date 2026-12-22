@@ -207,6 +207,8 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
         <div
           className="mdp-no-print absolute z-10 flex items-center gap-1"
           style={{ top: tableBtn.top, left: tableBtn.left }}
+          // 工具条位于编辑区滚动容器内：阻止 click 冒泡，避免容器的「点空白处聚焦末尾」逻辑移动光标
+          onClick={(e) => e.stopPropagation()}
         >
           {(
             [
@@ -244,6 +246,8 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
           className="fixed z-50 min-w-44 rounded-md border border-line bg-surface-lowest py-1 shadow-lg"
           style={{ left: editorMenu.x, top: editorMenu.y }}
           onMouseDown={(e) => e.stopPropagation()}
+          // 同上：点击菜单项不得冒泡到滚动容器，否则光标被聚焦到文件末尾
+          onClick={(e) => e.stopPropagation()}
         >
           <button
             type="button"
