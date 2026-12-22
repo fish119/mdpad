@@ -31,28 +31,32 @@
   --scrim: rgb(0 0 0 / 0.4);
 
   /* 代码块 */
-  --code-block-bg: #f6f8fa;
-  --code-block-fg: #24292e;
+  --code-block-bg: #fafafa;
+  --code-block-fg: #383a42;
 
-  /* 代码高亮令牌（逐项照抄 highlight.js/styles/github.css） */
-  --code-fg: #24292e;
-  --code-bg: #ffffff;
-  --code-keyword: #d73a49;
-  --code-title: #6f42c1;
-  --code-constant: #005cc5;
-  --code-string: #032f62;
-  --code-variable: #e36209;
-  --code-comment: #6a737d;
-  --code-tag: #22863a;
-  --code-subst: #24292e;
-  --code-section: #005cc5;
-  --code-bullet: #735c0f;
-  --code-emphasis: #24292e;
-  --code-strong: #24292e;
-  --code-addition: #22863a;
-  --code-addition-bg: #f0fff4;
-  --code-deletion: #b31d28;
-  --code-deletion-bg: #ffeef0;
+  /* 代码高亮令牌（逐项照抄 highlight.js/styles/atom-one-light.css） */
+  --code-fg: #383a42;
+  --code-bg: #fafafa;
+  --code-keyword: #a626a4;
+  --code-title: #4078f2;
+  --code-constant: #986801;
+  --code-string: #50a14f;
+  --code-variable: #c18401;
+  --code-literal: #0184bb;
+  --code-comment: #a0a1a7;
+  --code-tag: #e45649;
+  --code-subst: #e45649;
+  --code-section: #e45649;
+  --code-bullet: #4078f2;
+  --code-emphasis: #383a42;
+  --code-strong: #383a42;
+  --code-addition: #50a14f;
+  --code-addition-bg: transparent;
+  --code-deletion: #e45649;
+  --code-deletion-bg: transparent;
+  /* 代码块打印：固定白底深字，不随明暗主题变化 */
+  --code-print-bg: #ffffff;
+  --code-print-fg: #24292e;
 
   font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
   font-synthesis: none;
@@ -87,28 +91,29 @@
   --scrim: rgb(0 0 0 / 0.6);
 
   /* 代码块 */
-  --code-block-bg: #0d1117;
-  --code-block-fg: #c9d1d9;
+  --code-block-bg: #282c34;
+  --code-block-fg: #abb2bf;
 
-  /* 代码高亮令牌（逐项照抄 highlight.js/styles/github-dark.css） */
-  --code-fg: #c9d1d9;
-  --code-bg: #0d1117;
-  --code-keyword: #ff7b72;
-  --code-title: #d2a8ff;
-  --code-constant: #79c0ff;
-  --code-string: #a5d6ff;
-  --code-variable: #ffa657;
-  --code-comment: #8b949e;
-  --code-tag: #7ee787;
-  --code-subst: #c9d1d9;
-  --code-section: #1f6feb;
-  --code-bullet: #f2cc60;
-  --code-emphasis: #c9d1d9;
-  --code-strong: #c9d1d9;
-  --code-addition: #aff5b4;
-  --code-addition-bg: #033a16;
-  --code-deletion: #ffdcd7;
-  --code-deletion-bg: #67060c;
+  /* 代码高亮令牌（逐项照抄 highlight.js/styles/atom-one-dark.css） */
+  --code-fg: #abb2bf;
+  --code-bg: #282c34;
+  --code-keyword: #c678dd;
+  --code-title: #61aeee;
+  --code-constant: #d19a66;
+  --code-string: #98c379;
+  --code-variable: #e6c07b;
+  --code-literal: #56b6c2;
+  --code-comment: #5c6370;
+  --code-tag: #e06c75;
+  --code-subst: #e06c75;
+  --code-section: #e06c75;
+  --code-bullet: #61aeee;
+  --code-emphasis: #abb2bf;
+  --code-strong: #abb2bf;
+  --code-addition: #98c379;
+  --code-addition-bg: transparent;
+  --code-deletion: #e06c75;
+  --code-deletion-bg: transparent;
 }
 
 @theme inline {

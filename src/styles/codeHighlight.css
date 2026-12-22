@@ -1,61 +1,79 @@
-/* 代码块语法高亮：类名来自 lowlight 装饰节点，颜色只使用 index.css 的 --code-* 令牌 */
+/* 代码块语法高亮：类名来自 lowlight 装饰节点，颜色只使用 index.css 的 --code-* 令牌
+   分组与取值对齐本地 highlight.js 11.11.2 的 atom-one-light / atom-one-dark */
 .mdp-editor .ProseMirror pre .hljs {
   color: var(--code-fg);
   background: var(--code-bg);
 }
 
-.mdp-editor .ProseMirror pre :is(
-  .hljs-doctag, .hljs-keyword, .hljs-meta .hljs-keyword, .hljs-template-tag,
-  .hljs-template-variable, .hljs-type, .hljs-variable.language_
-) {
+/* doctag / keyword / formula */
+.mdp-editor .ProseMirror pre :is(.hljs-doctag, .hljs-keyword, .hljs-formula) {
   color: var(--code-keyword);
 }
 
-.mdp-editor .ProseMirror pre :is(
-  .hljs-title, .hljs-title.class_, .hljs-title.class_.inherited__, .hljs-title.function_
-) {
-  color: var(--code-title);
+/* comment / quote */
+.mdp-editor .ProseMirror pre :is(.hljs-comment, .hljs-quote) {
+  color: var(--code-comment);
+  font-style: italic;
 }
 
+.mdp-editor .ProseMirror pre .hljs-literal { color: var(--code-literal); }
+
+/* string / regexp / addition / attribute / meta .hljs-string */
 .mdp-editor .ProseMirror pre :is(
-  .hljs-attr, .hljs-attribute, .hljs-literal, .hljs-meta, .hljs-number,
-  .hljs-operator, .hljs-variable, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-id
+  .hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute, .hljs-meta .hljs-string
+) {
+  color: var(--code-string);
+}
+
+.mdp-editor .ProseMirror pre .hljs-addition { background-color: var(--code-addition-bg); }
+
+/* attr / variable / template-variable / type / selector-* / number */
+.mdp-editor .ProseMirror pre :is(
+  .hljs-attr, .hljs-variable, .hljs-template-variable, .hljs-type,
+  .hljs-selector-class, .hljs-selector-attr, .hljs-selector-pseudo, .hljs-number
 ) {
   color: var(--code-constant);
 }
 
-.mdp-editor .ProseMirror pre :is(.hljs-regexp, .hljs-string, .hljs-meta .hljs-string) {
-  color: var(--code-string);
+/* symbol / bullet / link / meta / selector-id / title */
+.mdp-editor .ProseMirror pre :is(
+  .hljs-symbol, .hljs-bullet, .hljs-link, .hljs-meta, .hljs-selector-id, .hljs-title
+) {
+  color: var(--code-title);
 }
 
-.mdp-editor .ProseMirror pre :is(.hljs-built_in, .hljs-symbol) {
+.mdp-editor .ProseMirror pre .hljs-bullet { color: var(--code-bullet); }
+
+/* built_in / title.class_ / class .hljs-title */
+.mdp-editor .ProseMirror pre :is(.hljs-built_in, .hljs-title.class_, .hljs-class .hljs-title) {
   color: var(--code-variable);
 }
 
-.mdp-editor .ProseMirror pre :is(.hljs-comment, .hljs-code, .hljs-formula) {
-  color: var(--code-comment);
-}
-
-.mdp-editor .ProseMirror pre :is(
-  .hljs-name, .hljs-quote, .hljs-selector-tag, .hljs-selector-pseudo
-) {
+/* name / selector-tag */
+.mdp-editor .ProseMirror pre :is(.hljs-name, .hljs-selector-tag) {
   color: var(--code-tag);
 }
 
+.mdp-editor .ProseMirror pre .hljs-section { color: var(--code-section); }
 .mdp-editor .ProseMirror pre .hljs-subst { color: var(--code-subst); }
-.mdp-editor .ProseMirror pre .hljs-section { color: var(--code-section); font-weight: bold; }
-.mdp-editor .ProseMirror pre .hljs-bullet { color: var(--code-bullet); }
+.mdp-editor .ProseMirror pre .hljs-deletion { color: var(--code-deletion); background-color: var(--code-deletion-bg); }
 .mdp-editor .ProseMirror pre .hljs-emphasis { color: var(--code-emphasis); font-style: italic; }
 .mdp-editor .ProseMirror pre .hljs-strong { color: var(--code-strong); font-weight: bold; }
-.mdp-editor .ProseMirror pre .hljs-addition { color: var(--code-addition); background-color: var(--code-addition-bg); }
-.mdp-editor .ProseMirror pre .hljs-deletion { color: var(--code-deletion); background-color: var(--code-deletion-bg); }
+.mdp-editor .ProseMirror pre .hljs-link { text-decoration: underline; }
 
-/* 打印：高亮装饰退化为纯文本颜色，不输出高亮样式 */
+/* 打印：代码块白底深字，高亮装饰退化为统一深色，不输出高亮样式 */
 @media print {
+  .mdp-editor .ProseMirror pre,
+  .mdp-editor .ProseMirror pre code,
+  .mdp-editor .ProseMirror pre .hljs {
+    background: var(--code-print-bg) !important;
+    color: var(--code-print-fg) !important;
+  }
   .mdp-editor .ProseMirror pre [class*='hljs-'] {
-    color: var(--code-fg) !important;
+    color: var(--code-print-fg) !important;
     background: none !important;
     font-weight: inherit !important;
     font-style: inherit !important;
+    text-decoration: none !important;
   }
 }
