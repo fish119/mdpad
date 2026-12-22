@@ -30,7 +30,7 @@ export function TocPane({
       <div
         role="tablist"
         aria-label="右侧辅助面板"
-        className="flex shrink-0 items-center gap-gutter-lg border-b border-line px-gutter-sm"
+        className="flex shrink-0 items-center gap-gutter-lg border-b border-line px-gutter-sm pt-1"
       >
         {TABS.map((tab) => (
           <button
@@ -42,7 +42,7 @@ export function TocPane({
             aria-controls={`panel-${tab.key}`}
             tabIndex={view === tab.key ? 0 : -1}
             onClick={() => setView(tab.key)}
-            className={`border-b-2 py-gutter-sm text-sm font-semibold transition-colors ${
+            className={`border-b-2 py-1.5 text-sm font-medium transition-colors ${
               view === tab.key
                 ? 'border-primary text-primary'
                 : 'border-transparent text-fg-muted hover:text-fg'
@@ -72,7 +72,7 @@ export function TocPane({
             {SYNTAX_HELP.map((item) => (
               <li
                 key={item.name}
-                className="flex items-center justify-between gap-gutter-sm rounded border border-line bg-surface-lowest px-gutter-sm py-gutter-xs"
+                className="flex items-center justify-between gap-gutter-sm rounded border border-line bg-surface-lowest px-2.5 py-1.5"
               >
                 <span className="shrink-0 text-xs font-medium text-fg">{item.name}</span>
                 <code

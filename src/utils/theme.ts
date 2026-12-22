@@ -14,12 +14,22 @@ export function resolveTheme(mode: ThemeMode, systemDark: boolean): ResolvedThem
   return mode === 'system' ? (systemDark ? 'dark' : 'light') : mode
 }
 
+/** 将原生窗口主题重置为跟随系统（失败静默） */
+export async function resetWindowThemeToSystem(): Promise<void> {
+  try {
+    await getCurrentWindow().setTheme(null)
+  } catch {
+    /* 非 Tauri 环境或平台不支持时静默忽略 */
+  }
+}
+
 /** 写入 <html> 的 dark 类与 color-scheme，并同步原生窗口主题（失败静默） */
-export function applyTheme(theme: ResolvedTheme): void {
+export function applyTheme(theme: ResolvedTheme, windowTheme: ThemeMode = theme): void {
   const html = document.documentElement
   html.classList.toggle('dark', theme === 'dark')
   html.style.colorScheme = theme
-  try { void getCurrentWindow().setTheme(theme).catch(() => {}) } catch { /* 不影响界面 */ }
+  const nativeTheme = windowTheme === 'system' ? null : theme
+  try { void getCurrentWindow().setTheme(nativeTheme).catch(() => {}) } catch { /* 不影响界面 */ }
 }
 
 /** 订阅系统配色变化；不支持时返回空清理函数 */

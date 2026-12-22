@@ -67,7 +67,7 @@ export function QuickOpenDialog({ trees, onOpen, onClose }: QuickOpenDialogProps
       <div
         role="dialog"
         aria-label="快捷打开"
-        className="w-[560px] max-w-[90vw] overflow-hidden rounded-lg bg-surface-lowest shadow-xl"
+        className="w-[560px] max-w-[90vw] overflow-hidden rounded-lg border border-line bg-surface-lowest shadow-xl"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           // 弹窗内按键不向编辑器等外层处理器冒泡

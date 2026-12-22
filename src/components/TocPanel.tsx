@@ -75,39 +75,35 @@ export function TocPanel({ items, activeId, onJump }: Props) {
 
   if (items.length === 0) {
     return (
-      <div className="px-gutter-sm py-gutter-lg text-sm text-fg-muted select-none">
+      <div className="px-gutter-sm py-gutter-lg text-[13px] text-fg-muted select-none">
         暂无标题，正文添加 H1~H4 后会实时显示
       </div>
     )
   }
 
   return (
-    <nav className="px-gutter-sm py-gutter-xs">
+    <nav className="px-gutter-xs py-gutter-sm">
       {items.map((item, idx) => {
         if (isHiddenByCollapse(idx)) return null
         const collapsedThis = collapsed.has(item.id)
         const hasSub = hasChildren(items, idx)
         const isActive = item.id === activeId
-        // level 1 → indent 0, level 2 → 16px, level 3 → 32px, level 4 → 48px
-        const indent = (item.level - 1) * 16
-        // 圆点样式：有子节点且已折叠 → 实心圆；否则空心圆
-        const dotClass = hasSub && !collapsedThis
-          ? 'text-fg-muted'            // 有后代但展开中，圆变淡
-          : hasSub && collapsedThis
-            ? 'text-fg'                 // 有后代且折叠，圆变深表示"可展开"
-            : 'text-fg-muted'           // 叶子节点（没有后代），淡色
+        // level 1 → indent 0, level 2 → 14px, level 3 → 28px, level 4 → 42px
+        const indent = (item.level - 1) * 14
 
         return (
           <div
             key={item.id}
-            className={`group flex items-center gap-gutter-sm rounded cursor-pointer px-gutter-sm py-gutter-xs text-sm leading-relaxed select-none ${
+            className={`group flex items-center gap-1.5 rounded-sm cursor-pointer pr-gutter-sm py-1 text-[13px] leading-snug select-none transition-colors ${
               isActive
-                ? 'bg-surface-low text-fg font-medium'
-                : 'text-fg-muted hover:bg-surface-low hover:text-fg'
+                ? 'bg-primary-container/60 text-primary font-medium'
+                : item.level === 1
+                  ? 'text-fg font-medium hover:bg-surface-low'
+                  : 'text-fg-muted hover:bg-surface-low hover:text-fg'
             }`}
-            style={{ paddingLeft: indent + 8 }}
+            style={{ paddingLeft: indent + 6 }}
           >
-            {/* 折叠圆点：有子节点时可点击切换；叶子节点是静态空圆 */}
+            {/* 折叠圆点：仅对有子节点的标题显示可点击指示器；叶子节点留空保持清爽 */}
             <span
               className={`flex h-4 w-4 shrink-0 items-center justify-center ${
                 hasSub ? 'cursor-pointer' : ''
@@ -119,17 +115,17 @@ export function TocPanel({ items, activeId, onJump }: Props) {
               }}
               title={hasSub ? (collapsedThis ? '展开' : '折叠') : undefined}
             >
-              {hasSub && collapsedThis ? (
-                // 实心圆（已折叠、有后代）：点击展开
-                <svg viewBox="0 0 16 16" width="9" height="9" className="text-fg">
-                  <circle cx="8" cy="8" r="4" fill="currentColor" />
-                </svg>
-              ) : (
-                // 空心圆（叶子节点 或 已展开的父节点）
-                <svg viewBox="0 0 16 16" width="9" height="9" className={dotClass}>
-                  <circle cx="8" cy="8" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
-                </svg>
-              )}
+              {hasSub ? (
+                collapsedThis ? (
+                  <svg viewBox="0 0 16 16" width="8" height="8" className="text-fg">
+                    <circle cx="8" cy="8" r="4" fill="currentColor" />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 16 16" width="8" height="8" className={isActive ? 'text-primary' : 'text-fg-muted'}>
+                    <circle cx="8" cy="8" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
+                  </svg>
+                )
+              ) : null}
             </span>
             {/* 标题文本：点击跳转 */}
             <button

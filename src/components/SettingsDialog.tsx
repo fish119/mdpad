@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { errMsg, listSystemFonts, setEditorContentWidthPercent, setEditorFontFamily, setThemeMode, type ThemeMode } from '../api'
-import { CheckIcon, CloseIcon, SettingsIcon } from './icons'
+import { CheckIcon, CloseIcon, SearchIcon, SettingsIcon } from './icons'
 
 const CONTENT_WIDTH_MIN = 50
 const CONTENT_WIDTH_MAX = 100
@@ -150,7 +150,7 @@ export function SettingsDialog({
         <header className="flex items-center justify-between border-b border-line bg-surface-lowest px-gutter-xl py-gutter-lg">
           <div className="flex items-center gap-gutter-sm">
             <SettingsIcon className="h-[18px] w-[18px] text-primary" />
-            <h2 className="text-sm font-semibold text-fg">设置</h2>
+            <h2 className="text-[15px] font-semibold text-fg">设置</h2>
           </div>
           <button
             type="button"
@@ -166,8 +166,8 @@ export function SettingsDialog({
         <div className="flex flex-col gap-gutter-lg overflow-y-auto p-gutter-xl">
           {/* 外观 */}
           <section className="flex flex-col gap-gutter-sm rounded-md border border-line bg-surface-lowest p-gutter-lg">
-            <span className="text-xs font-medium text-fg">外观</span>
-            <span className="text-[11px] text-fg-muted">主题</span>
+            <span className="text-[13px] font-semibold text-fg">外观</span>
+            <span className="text-xs text-fg-muted">主题</span>
             <div role="radiogroup" aria-label="主题" className="grid grid-cols-3 gap-gutter-sm">
               {THEME_OPTIONS.map((option) => {
                 const active = themeMode === option.value
@@ -191,14 +191,15 @@ export function SettingsDialog({
           {/* 编辑器字体 */}
           <section className="flex flex-col gap-gutter-md rounded-md border border-line bg-surface-lowest p-gutter-lg">
             <label className="flex flex-col gap-gutter-sm">
-              <span className="text-xs font-medium text-fg">编辑器字体</span>
-              <span className="flex items-center gap-gutter-sm rounded border border-line bg-surface-lowest px-gutter-md py-gutter-sm focus-within:border-primary">
+              <span className="text-[13px] font-semibold text-fg">编辑器字体</span>
+              <span className="flex items-center gap-gutter-sm rounded border border-line border-b-2 bg-surface-lowest px-gutter-md py-gutter-sm transition-colors focus-within:border-b-primary">
+                <SearchIcon className="h-4 w-4 shrink-0 text-fg-muted" />
                 <input
                   id="font-search"
                   ref={inputRef}
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  className="w-full bg-transparent p-0 text-sm text-fg outline-none placeholder:text-fg-muted"
+                  className="w-full bg-transparent p-0 text-[13px] text-fg outline-none placeholder:text-fg-muted"
                   placeholder="搜索本机字体"
                   spellCheck={false}
                 />
@@ -221,23 +222,38 @@ export function SettingsDialog({
               ) : filteredFonts.length === 0 ? (
                 <p className="px-gutter-md py-gutter-md text-xs text-fg-muted">没有匹配的字体</p>
               ) : (
-                filteredFonts.map((font) => {
-                  const selected = font.toLowerCase() === currentFamily?.toLowerCase()
-                  return (
+                <>
+                  {!query.trim() || '系统默认'.includes(query.trim()) ? (
                     <button
-                      key={font}
                       type="button"
-                      className={`flex w-full items-center justify-between px-gutter-md py-gutter-sm text-left text-sm transition-colors ${selected ? 'bg-primary-container text-on-primary-container' : 'text-fg hover:bg-surface-low'}`}
-                      onClick={() => chooseFont(font)}
+                      className={`relative flex w-full items-center justify-between px-gutter-md py-gutter-sm text-left text-[13px] transition-colors ${currentFamily === null ? 'bg-primary-container font-medium text-on-primary-container' : 'text-fg hover:bg-surface-low'}`}
+                      onClick={() => chooseFont(null)}
                     >
                       <span className="flex min-w-0 items-center gap-gutter-sm">
-                        {selected ? <span className="h-3.5 w-0.5 shrink-0 rounded-full bg-primary" /> : null}
-                        <span className="truncate">{font}</span>
+                        {currentFamily === null ? <span className="h-3.5 w-0.5 shrink-0 rounded-full bg-primary" /> : null}
+                        <span className="truncate">系统默认</span>
                       </span>
-                      {selected ? <CheckIcon className="ml-2 h-4 w-4 shrink-0 text-primary" /> : null}
+                      {currentFamily === null ? <CheckIcon className="ml-2 h-4 w-4 shrink-0 text-primary" /> : null}
                     </button>
-                  )
-                })
+                  ) : null}
+                  {filteredFonts.map((font) => {
+                    const selected = font.toLowerCase() === currentFamily?.toLowerCase()
+                    return (
+                      <button
+                        key={font}
+                        type="button"
+                        className={`flex w-full items-center justify-between px-gutter-md py-gutter-sm text-left text-[13px] transition-colors ${selected ? 'bg-primary-container font-medium text-on-primary-container' : 'text-fg hover:bg-surface-low'}`}
+                        onClick={() => chooseFont(font)}
+                      >
+                        <span className="flex min-w-0 items-center gap-gutter-sm">
+                          {selected ? <span className="h-3.5 w-0.5 shrink-0 rounded-full bg-primary" /> : null}
+                          <span className="truncate">{font}</span>
+                        </span>
+                        {selected ? <CheckIcon className="ml-2 h-4 w-4 shrink-0 text-primary" /> : null}
+                      </button>
+                    )
+                  })}
+                </>
               )}
             </div>
           </section>
@@ -245,10 +261,10 @@ export function SettingsDialog({
           {/* 正文章节宽度 */}
           <section className="flex flex-col gap-gutter-sm rounded-md border border-line bg-surface-lowest p-gutter-lg">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-medium text-fg" htmlFor="width-slider">
+              <label className="text-[13px] font-semibold text-fg" htmlFor="width-slider">
                 正文章节宽度
               </label>
-              <span className="text-xs tabular-nums text-primary">{widthLocal}%</span>
+              <span className="font-mono text-xs tabular-nums text-primary">{widthLocal}%</span>
             </div>
             <input
               id="width-slider"
@@ -258,7 +274,7 @@ export function SettingsDialog({
               step={1}
               value={widthLocal}
               onChange={(e) => setWidthLocal(parseInt(e.target.value, 10))}
-              className="w-full accent-primary"
+              className="mdp-slider w-full"
             />
             <div className="flex items-center justify-between text-[11px] text-fg-muted">
               <span>窄</span>

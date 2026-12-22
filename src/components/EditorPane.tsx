@@ -53,7 +53,7 @@ export function EditorPane({
   const stats = useEditorStats({ editorRef, activeTabId, editorMounted })
 
   return (
-    <main className="mdp-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-line bg-surface-lowest mb-gutter-sm">
+    <main className="mdp-main flex min-h-0 min-w-0 flex-1 flex-col">
       {tabs.length > 0 ? (
         <TabBar
           tabs={tabs}
@@ -66,66 +66,78 @@ export function EditorPane({
         />
       ) : null}
 
-      <StatusBar
-        activeTab={activeTab} dirty={dirty} displayName={displayName} currentPath={currentPath}
-        fullPath={fullPath} activeTabId={activeTabId} currentFileOutsideWorkspace={currentFileOutsideWorkspace}
-        onAddCurrentDir={handleAddCurrentDir} onCloseTab={handleCloseTab} stats={stats}
-      />
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-line bg-surface-lowest">
+        <StatusBar
+          activeTab={activeTab} dirty={dirty} displayName={displayName} currentPath={currentPath}
+          fullPath={fullPath} activeTabId={activeTabId} currentFileOutsideWorkspace={currentFileOutsideWorkspace}
+          onAddCurrentDir={handleAddCurrentDir} onCloseTab={handleCloseTab} stats={stats}
+        />
 
-      {/* 写盘保护提示：仅当解析降级 / 失败时暂停自动保存并说明原因 */}
-      {activeTab?.unsupportedReason ? (
-        <div
-          role="status"
-          className="mdp-no-print flex shrink-0 items-center gap-gutter-sm border-b border-line bg-surface-low px-gutter-lg py-gutter-xs text-xs text-warning"
-        >
-          <span>
-            「{activeTab.title}」{activeTab.unsupportedReason}，已暂停自动保存；覆盖保存会改写或丢失相关内容。
-          </span>
-          <button
-            className="ml-auto shrink-0 rounded border border-line bg-surface-lowest px-gutter-sm py-gutter-xs font-medium text-fg hover:bg-surface-container"
-            onClick={() => void saveAsDraft(activeTab.id)}
+        {/* 写盘保护提示：仅当解析降级 / 失败时暂停自动保存并说明原因 */}
+        {activeTab?.unsupportedReason ? (
+          <div
+            role="status"
+            className="mdp-no-print flex shrink-0 items-center gap-gutter-sm border-b border-line bg-surface-low px-gutter-lg py-gutter-xs text-xs text-warning"
           >
-            另存为副本…
-          </button>
-        </div>
-      ) : null}
-
-      {/*
-        编辑区滚动容器：白纸容器靠 mx-auto 居中，靠内容自然撑高。
-        有标签时渲染常驻的 TiptapEditor（切换标签不重建）；无标签时显示空态。
-      */}
-      <div ref={scrollRef} className="mdp-editor-scroll flex-1 min-h-0 overflow-y-auto">
-        <div
-          className="mdp-editor-paper mx-auto w-full bg-surface-lowest"
-          style={{ maxWidth: 'var(--editor-content-width)' }}
-        >
-          {editorMounted && activeTab ? (
-            <Suspense
-              fallback={
-                <div className="px-section py-gutter-xl text-xs text-fg-muted" role="status">
-                  正在加载编辑器…
-                </div>
-              }
+            <span>
+              「{activeTab.title}」{activeTab.unsupportedReason}，已暂停自动保存；覆盖保存会改写或丢失相关内容。
+            </span>
+            <button
+              className="ml-auto shrink-0 rounded border border-line bg-surface-lowest px-gutter-sm py-gutter-xs font-medium text-fg hover:bg-surface-container"
+              onClick={() => void saveAsDraft(activeTab.id)}
             >
-              <TiptapEditor
-                ref={(inst) => {
-                  editorRef.current = inst
-                }}
-                initialContent=""
-                onReady={onEditorReady}
-                onChange={onEditorChange}
-                onLoadError={(message) => {
-                  void openPrompt(
-                    '内容校验提示',
-                    `编辑器检测到无法完整解析的内容（${message}），部分内容可能未按原样显示；保存前请留意。`,
-                    { cancel: false },
-                  )
-                }}
-              />
-            </Suspense>
-          ) : (
-            <EmptyState onOpenFile={handleOpenFileDialog} onNewDraft={handleNewDraft} />
-          )}
+              另存为副本…
+            </button>
+          </div>
+        ) : null}
+
+        {/*
+          编辑区滚动容器：白纸容器靠 mx-auto 居中，min-h-full 撑满容器高度。
+          有标签时渲染常驻的 TiptapEditor（切换标签不重建）；无标签时显示空态。
+        */}
+        <div
+          ref={scrollRef}
+          className="mdp-editor-scroll flex-1 min-h-0 overflow-y-auto"
+          onClick={(e) => {
+            if (!editorMounted || !activeTab) return
+            const target = e.target as HTMLElement | null
+            if (target && !target.closest('.ProseMirror')) {
+              editorRef.current?.getEditor()?.commands.focus('end')
+            }
+          }}
+        >
+          <div
+            className="mdp-editor-paper mx-auto flex min-h-full w-full flex-col bg-surface-lowest"
+            style={{ maxWidth: 'var(--editor-content-width)' }}
+          >
+            {editorMounted && activeTab ? (
+              <Suspense
+                fallback={
+                  <div className="px-section py-gutter-xl text-xs text-fg-muted" role="status">
+                    正在加载编辑器…
+                  </div>
+                }
+              >
+                <TiptapEditor
+                  ref={(inst) => {
+                    editorRef.current = inst
+                  }}
+                  initialContent=""
+                  onReady={onEditorReady}
+                  onChange={onEditorChange}
+                  onLoadError={(message) => {
+                    void openPrompt(
+                      '内容校验提示',
+                      `编辑器检测到无法完整解析的内容（${message}），部分内容可能未按原样显示；保存前请留意。`,
+                      { cancel: false },
+                    )
+                  }}
+                />
+              </Suspense>
+            ) : (
+              <EmptyState onOpenFile={handleOpenFileDialog} onNewDraft={handleNewDraft} />
+            )}
+          </div>
         </div>
       </div>
     </main>

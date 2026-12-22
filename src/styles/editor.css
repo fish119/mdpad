@@ -4,11 +4,15 @@
 
 .mdp-editor {
   outline: none;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .mdp-editor .ProseMirror {
   outline: none;
-  padding: 2.5rem 3rem 4rem;
+  flex: 1 1 auto;
+  padding: 2rem 2.5rem 4rem;
   font-size: 16px;
   line-height: 1.75;
   color: var(--fg);
@@ -37,19 +41,19 @@
   margin: 1.8rem 0 0.8rem;
   color: var(--fg);
 }
-.mdp-editor .ProseMirror h1 { font-size: 28px; border-bottom: 2px solid var(--line); padding-bottom: 0.4rem; }
-.mdp-editor .ProseMirror h2 { font-size: 20px; border-bottom: 1px solid var(--line); padding-bottom: 0.3rem; }
+.mdp-editor .ProseMirror h1 { font-size: 28px; border-bottom: 1px solid var(--line); padding-bottom: 0.4rem; }
+.mdp-editor .ProseMirror h2 { font-size: 20px; margin-top: 1.6rem; }
 .mdp-editor .ProseMirror h3 { font-size: 17px; }
 .mdp-editor .ProseMirror h4 { font-size: 15px; color: var(--fg-muted); }
 
 /* 引用 */
 .mdp-editor .ProseMirror blockquote {
-  border-left: 4px solid var(--primary);
+  border-left: 3px solid var(--primary);
   background: var(--surface-low);
   padding: 0.6rem 1rem;
   margin: 0.8rem 0;
   color: var(--fg-muted);
-  border-radius: 0 6px 6px 0;
+  border-radius: 0 4px 4px 0;
 }
 .mdp-editor .ProseMirror blockquote p {
   margin: 0.25rem 0;

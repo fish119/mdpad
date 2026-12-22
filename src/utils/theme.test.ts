@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ThemeMode } from '../api'
 import { applyTheme, resolveTheme, subscribeSystemTheme, systemPrefersDark } from './theme'
 
-vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ setTheme: vi.fn(async () => {}) }) }))
+const setThemeMock = vi.fn(async (_theme?: 'light' | 'dark' | null) => {})
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ setTheme: setThemeMock }) }))
 
 afterEach(() => {
   document.documentElement.classList.remove('dark')
@@ -36,6 +37,11 @@ describe('applyTheme', () => {
     applyTheme('light')
     expect(document.documentElement.classList.contains('dark')).toBe(false)
     expect(document.documentElement.style.colorScheme).toBe('light')
+  })
+  it('跟随系统时向原生窗口传递 null 以解除锁定', () => {
+    setThemeMock.mockClear()
+    applyTheme('light', 'system')
+    expect(setThemeMock).toHaveBeenCalledWith(null)
   })
 })
 

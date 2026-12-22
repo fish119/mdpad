@@ -45,17 +45,17 @@ export function FileTreePane({
       className="mdp-no-print flex shrink-0 flex-col bg-surface"
       style={{ width: leftWidth }}
     >
-      <div className="flex shrink-0 items-center justify-between px-gutter-sm py-gutter-xs">
-        <span className="text-xs font-semibold tracking-wide text-fg-muted uppercase">
+      <div className="flex shrink-0 items-center justify-between px-gutter-sm pt-1 pb-gutter-xs">
+        <span className="text-sm font-medium text-fg-muted">
           工作区
         </span>
         <button
           type="button"
           onClick={handleAddWorkspace}
-          className="flex h-gutter-xl w-gutter-xl items-center justify-center rounded text-fg-muted hover:bg-surface-container hover:text-fg"
+          className="flex h-6 w-6 items-center justify-center rounded text-fg-muted transition-colors hover:bg-surface-container hover:text-fg"
           title="添加本地文件夹"
         >
-          <PlusIcon className="h-gutter-lg w-gutter-lg" />
+          <PlusIcon className="h-3.5 w-3.5" />
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -73,15 +73,15 @@ export function FileTreePane({
           onDelete={(p) => void handleDelete(p, { confirmTrash: true })}
         />
       </div>
-      <div className="shrink-0 border-t border-line p-gutter-sm">
+      <div className="shrink-0 border-t border-line pt-gutter-sm pb-gutter-xs px-gutter-xs">
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          className="flex w-full items-center gap-gutter-sm rounded px-gutter-sm py-gutter-xs text-sm text-fg-muted hover:bg-surface-low hover:text-fg"
+          className="flex w-full items-center gap-gutter-sm rounded px-gutter-sm py-1.5 text-sm font-medium text-fg-muted transition-colors hover:bg-surface-low hover:text-fg"
           title="设置"
           aria-label="设置"
         >
-          <SettingsIcon className="h-gutter-lg w-gutter-lg shrink-0" />
+          <SettingsIcon className="h-4 w-4 shrink-0" />
           <span>设置</span>
         </button>
       </div>

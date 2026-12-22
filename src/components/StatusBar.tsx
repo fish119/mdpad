@@ -31,10 +31,10 @@ export function StatusBar({
   const segments = fullPath.split(/[\\/]+/).filter(Boolean)
 
   return (
-    <div className="mdp-no-print flex shrink-0 items-center justify-between gap-gutter-md border-b border-line bg-surface-lowest px-gutter-xl py-gutter-sm text-xs">
+    <div className="mdp-no-print flex shrink-0 items-center justify-between gap-gutter-md border-b border-line bg-surface-lowest px-gutter-lg py-1.5 text-xs">
       <div className="flex min-w-0 flex-1 items-center gap-gutter-xs">
         {activeTab && dirty ? (
-          <span className="h-gutter-sm w-gutter-sm shrink-0 rounded-full bg-primary" title="有未保存改动" />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title="有未保存改动" />
         ) : null}
         {currentPath ? (
           <nav
@@ -87,10 +87,10 @@ export function StatusBar({
           <button
             type="button"
             onClick={() => void onCloseTab(activeTabId)}
-            className="flex h-gutter-lg w-gutter-lg shrink-0 items-center justify-center rounded text-fg-muted hover:bg-surface-low hover:text-fg"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-fg-muted transition-colors hover:bg-surface-low hover:text-fg"
             title="关闭当前标签"
           >
-            <CloseIcon className="h-gutter-md w-gutter-md" />
+            <CloseIcon className="h-3 w-3" />
           </button>
         ) : null}
       </div>

@@ -156,13 +156,40 @@
   --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-body {
-  margin: 0;
-  min-width: 320px;
+@layer base {
+  body {
+    margin: 0;
+    min-width: 320px;
+  }
+
+  button,
+  input,
+  textarea {
+    font: inherit;
+  }
 }
 
-button,
-input,
-textarea {
-  font: inherit;
+/* WinUI 3 风格范围滑块 */
+.mdp-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--surface-high);
+  outline: none;
+  cursor: pointer;
+}
+.mdp-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--primary);
+  border: 3px solid var(--surface-lowest);
+  box-shadow: 0 0 0 1px var(--line);
+  transition: transform 90ms ease-out;
+}
+.mdp-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
 }

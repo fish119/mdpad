@@ -144,7 +144,7 @@ export const TabBar = memo(function TabBar({
       <div
         role="tablist"
         aria-label="已打开的标签"
-        className="mdp-no-print flex h-10 shrink-0 select-none items-end gap-1 overflow-x-auto overflow-y-hidden bg-surface px-2 pt-2"
+        className="mdp-no-print flex h-9 shrink-0 select-none items-end gap-1 overflow-x-auto overflow-y-hidden px-1"
       >
         {tabs.map((tab) => {
           const active = tab.id === activeId
@@ -176,10 +176,10 @@ export const TabBar = memo(function TabBar({
                 setMenu({ x: e.clientX, y: e.clientY, tabId: tab.id })
               }}
               className={
-                'group flex h-8 w-44 shrink-0 items-center gap-1.5 rounded-t-md border-x border-t px-2.5 text-xs transition-colors ' +
+                'group flex min-w-[104px] max-w-[180px] shrink-0 items-center gap-1.5 rounded-t-md border-x border-t px-2.5 text-xs transition-colors ' +
                 (active
-                  ? 'border-line bg-surface-lowest text-fg'
-                  : 'border-transparent text-fg-muted hover:bg-surface-low hover:text-fg') +
+                  ? 'relative z-10 -mb-px h-[33px] border-line bg-surface-lowest font-medium text-fg'
+                  : 'h-8 border-transparent text-fg-muted hover:bg-surface-low hover:text-fg') +
                 (draggingId === tab.id ? ' opacity-40' : '') +
                 (dragOverId === tab.id ? ' outline outline-2 -outline-offset-2 outline-primary' : '')
               }
@@ -196,13 +196,12 @@ export const TabBar = memo(function TabBar({
                 title={title}
                 className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 self-stretch text-left outline-none"
               >
-                {tab.dirty ? (
-                  <span
-                    aria-hidden
-                    title="未保存修改"
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary"
-                  />
-                ) : null}
+                <span
+                  aria-hidden
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full transition-opacity ${
+                    tab.dirty ? 'bg-primary opacity-100' : 'opacity-0'
+                  }`}
+                />
                 <span className="truncate">{tab.title}</span>
               </button>
               <button
@@ -225,7 +224,7 @@ export const TabBar = memo(function TabBar({
           aria-label="新建草稿 (Ctrl+N)"
           title="新建草稿 (Ctrl+N)"
           onClick={() => onNewDraft()}
-          className="flex h-8 w-7 shrink-0 cursor-pointer items-center justify-center self-end rounded-sm text-fg-muted transition-colors hover:bg-surface-low hover:text-fg"
+          className="mb-0.5 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center self-end rounded text-fg-muted transition-colors hover:bg-surface-low hover:text-fg"
         >
           <PlusIcon className="h-4 w-4" />
         </button>

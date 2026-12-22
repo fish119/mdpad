@@ -55,6 +55,33 @@ export function CheckIcon({ className }: IconProps) {
   )
 }
 
+/** 搜索放大镜图标（设置弹窗字体搜索用），颜色继承 currentColor */
+export function SearchIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 16 16" className={className} fill="none" aria-hidden>
+      <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M10.5 10.5L13.5 13.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 展开态文件夹图标（工作区根节点展开时用），颜色继承 currentColor */
+export function FolderOpenIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 16 16" className={className} fill="none" aria-hidden>
+      <path
+        d="M1.5 3.5A1.5 1.5 0 0 1 3 2h2.8l1.6 1.6H13A1.5 1.5 0 0 1 14.5 5v1H5.2a1.5 1.5 0 0 0-1.4 1l-1.5 4.2A1.5 1.5 0 0 1 1.5 10V3.5Z"
+        fill="currentColor"
+        opacity="0.35"
+      />
+      <path
+        d="M2.1 12.5l1.6-4.8A1 1 0 0 1 4.6 7h9.8a.6.6 0 0 1 .6.8l-1.5 4.5a1 1 0 0 1-1 .7H2.7a.6.6 0 0 1-.6-.5Z"
+        fill="currentColor"
+      />
+    </svg>
+  )
+}
+
 /** 设置齿轮图标（设置按钮用），颜色继承 currentColor */
 export function SettingsIcon({ className }: IconProps) {
   return (

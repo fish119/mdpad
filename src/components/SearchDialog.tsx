@@ -111,7 +111,7 @@ export function SearchDialog({ workspaces, onPick, onClose }: SearchDialogProps)
       <div
         role="dialog"
         aria-label="全局搜索"
-        className="w-[640px] max-w-[90vw] overflow-hidden rounded-lg bg-surface-lowest shadow-xl"
+        className="w-[640px] max-w-[90vw] overflow-hidden rounded-lg border border-line bg-surface-lowest shadow-xl"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
       >

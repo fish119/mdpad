@@ -48,10 +48,10 @@ export function ResizeBar({
   return (
     <div
       onMouseDown={onMouseDown}
-      className="mdp-no-print group relative w-gutter-xs shrink-0 cursor-col-resize bg-transparent"
+      className="mdp-no-print group relative w-1.5 shrink-0 cursor-col-resize bg-transparent"
       title="拖动调整宽度"
     >
-      <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-line transition-colors group-hover:bg-primary" />
+      <div className="absolute inset-y-2 left-1/2 w-0.5 -translate-x-1/2 rounded-full bg-transparent transition-colors group-hover:bg-primary/60" />
     </div>
   )
 }

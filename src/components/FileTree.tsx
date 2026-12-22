@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import type { DragEvent, MouseEvent } from 'react'
 import type { NodeKind, TreeNode, Workspace } from '../types'
+import { FolderOpenIcon } from './icons'
 
 interface TreeProps {
   workspaces: Workspace[]
@@ -37,13 +38,16 @@ function Chevron({ open }: { open: boolean }) {
   )
 }
 
-function FolderIcon({ root = false }: { root?: boolean }) {
+function FolderIcon({ root = false, open = false }: { root?: boolean; open?: boolean }) {
+  if (root && open) {
+    return <FolderOpenIcon className="h-3.5 w-3.5 shrink-0 text-primary" />
+  }
   return (
     <svg
       viewBox="0 0 16 16"
       width="14"
       height="14"
-      className={`shrink-0 ${root ? 'text-primary' : 'text-secondary'}`}
+      className={`shrink-0 ${root ? 'text-secondary' : 'text-warning'}`}
     >
       <path
         d="M1.5 3A1.5 1.5 0 0 1 3 1.5h3l2 2H13A1.5 1.5 0 0 1 14.5 5v7A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12V3z"
@@ -106,9 +110,9 @@ export function FileTree({
 
   function rowClass(isSelected: boolean, isDropTarget: boolean, isDragging: boolean) {
     let cls =
-      'flex cursor-pointer items-center gap-gutter-sm rounded px-gutter-sm py-gutter-xs text-sm select-none outline-none focus:ring-1 focus:ring-primary '
+      'relative flex cursor-pointer items-center gap-gutter-sm rounded-sm pr-gutter-sm py-1 text-sm select-none outline-none transition-colors focus:ring-1 focus:ring-primary '
     if (isDropTarget) cls += 'bg-surface-low text-fg ring-1 ring-primary '
-    else if (isSelected) cls += 'bg-primary-container text-on-primary-container '
+    else if (isSelected) cls += 'bg-primary-container text-on-primary-container font-medium '
     else cls += 'text-fg hover:bg-surface-low '
     if (isDragging) cls += 'opacity-40'
     return cls
@@ -125,7 +129,7 @@ export function FileTree({
       <div key={node.path}>
         <div
           className={rowClass(isSelected, isDropTarget, isDragging)}
-          style={{ paddingLeft: depth * 14 + 6 }}
+          style={{ paddingLeft: depth * 14 + 10 }}
           title={node.path}
           tabIndex={0}
           onClick={(e) => {
@@ -163,10 +167,12 @@ export function FileTree({
           }
           onDrop={node.isDir ? (e) => handleDrop(e, node.path) : undefined}
         >
-          <span
-            aria-hidden="true"
-            className={`h-gutter-lg w-0.5 shrink-0 rounded-full ${isSelected ? 'bg-primary' : ''}`}
-          />
+          {isSelected ? (
+            <span
+              aria-hidden="true"
+              className="absolute top-1/2 left-1 h-4 w-[3px] -translate-y-1/2 rounded-full bg-primary"
+            />
+          ) : null}
           <span className="flex w-gutter-md shrink-0 items-center justify-center">
             {node.isDir && hasChildren ? <Chevron open={isExpanded} /> : null}
           </span>
@@ -181,14 +187,16 @@ export function FileTree({
   }
 
   return (
-    <div className="px-gutter-sm py-gutter-sm">
+    <div className="px-gutter-xs py-gutter-xs">
       {workspaces.map((ws) => {
         const wsExpanded = expanded.has(ws.path)
         const isDropTarget = dropTarget === ws.path
         return (
           <div key={ws.path}>
             <div
-              className={`flex cursor-pointer items-center gap-gutter-sm rounded px-gutter-sm py-gutter-xs text-sm font-medium select-none ${
+              className={`flex cursor-pointer items-center gap-gutter-sm rounded-sm px-gutter-sm py-1 text-sm select-none transition-colors ${
+                wsExpanded ? 'font-semibold ' : 'font-medium '
+              }${
                 isDropTarget
                   ? 'bg-surface-low text-fg ring-1 ring-primary'
                   : 'text-fg hover:bg-surface-low'
@@ -210,7 +218,7 @@ export function FileTree({
               <span className="flex w-gutter-md shrink-0 items-center justify-center">
                 <Chevron open={wsExpanded} />
               </span>
-              <FolderIcon root />
+              <FolderIcon root open={wsExpanded} />
               <span className="truncate">{ws.name}</span>
             </div>
             {wsExpanded ? (trees[ws.path] ?? []).map((node) => renderNode(node, 1)) : null}

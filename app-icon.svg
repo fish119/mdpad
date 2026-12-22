@@ -1,45 +1,40 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <!-- Windows 11 Fluent Cobalt Base -->
-    <linearGradient id="fluent-cobalt" x1="0.1" y1="0" x2="0.9" y2="1">
-      <stop offset="0%" stop-color="#1967A8"/>
-      <stop offset="55%" stop-color="#0F548C"/>
-      <stop offset="100%" stop-color="#003C6A"/>
+    <!-- Windows 11 Mica Light Squircle -->
+    <linearGradient id="mica-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#ECEEF4"/>
     </linearGradient>
 
-    <!-- Subtle Top-Light Sheen -->
-    <linearGradient id="top-sheen" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.20"/>
-      <stop offset="42%" stop-color="#FFFFFF" stop-opacity="0.03"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    <!-- Ribbon Light Cobalt -->
+    <linearGradient id="ribbon-light" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3B8CD4"/>
+      <stop offset="100%" stop-color="#0F548C"/>
     </linearGradient>
 
-    <!-- Soft Shadow for Glyph -->
-    <filter id="glyph-shadow" x="-12%" y="-12%" width="124%" height="128%">
-      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#001B33" flood-opacity="0.28"/>
+    <!-- Ribbon Deep Cobalt -->
+    <linearGradient id="ribbon-dark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0F548C"/>
+      <stop offset="100%" stop-color="#002B4D"/>
+    </linearGradient>
+
+    <filter id="ribbon-shadow" x="-12%" y="-10%" width="124%" height="128%">
+      <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#002B4D" flood-opacity="0.22"/>
     </filter>
   </defs>
 
-  <!-- Outer WinUI Squircle -->
-  <rect x="64" y="64" width="896" height="896" rx="212" fill="url(#fluent-cobalt)"/>
-  <rect x="64" y="64" width="896" height="896" rx="212" fill="url(#top-sheen)"/>
-  <rect x="67" y="67" width="890" height="890" rx="209" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="6"/>
+  <!-- Outer Windows 11 Squircle -->
+  <rect x="64" y="64" width="896" height="896" rx="212" fill="url(#mica-bg)" stroke="#D5DAE4" stroke-width="6"/>
 
-  <!-- Scheme B "edit_note" Motif: 3 Clean Text Lines + Diagonal Pen -->
-  <g filter="url(#glyph-shadow)">
-    <!-- Three Horizontal Note Lines -->
-    <rect x="244" y="292" width="440" height="64" rx="32" fill="#FFFFFF"/>
-    <rect x="244" y="432" width="440" height="64" rx="32" fill="#FFFFFF"/>
-    <rect x="244" y="572" width="260" height="64" rx="32" fill="#FFFFFF" fill-opacity="0.92"/>
+  <!-- Folded Geometric "M" Ribbon Emblem -->
+  <g filter="url(#ribbon-shadow)">
+    <!-- Left Vertical & Right Diagonal Fold (Deep Cobalt) -->
+    <path d="M 244 720 L 244 336 C 244 294 278 260 320 260 L 348 260 L 512 454 L 512 612 L 364 436 L 364 720 C 364 744 344 764 320 764 L 288 764 C 264 764 244 744 244 720 Z" fill="url(#ribbon-dark)"/>
 
-    <!-- Crisp 45-deg Pen on Bottom-Right -->
-    <g transform="translate(656, 614) rotate(-45)">
-      <!-- Pen Nib -->
-      <path d="M -116 -34 L -178 0 L -116 34 Z" fill="#DCE9F9"/>
-      <!-- Pen Body -->
-      <rect x="-108" y="-34" width="188" height="68" rx="10" fill="#FFFFFF"/>
-      <!-- Pen Cap -->
-      <rect x="92" y="-34" width="44" height="68" rx="14" fill="#DCE9F9"/>
-    </g>
+    <!-- Center Peak to Right Pen-Nib Stroke (Bright Cobalt) -->
+    <path d="M 512 612 L 512 454 L 676 260 L 704 260 C 746 260 780 294 780 336 L 780 656 L 720 764 L 660 656 L 660 436 Z" fill="url(#ribbon-light)"/>
+
+    <!-- Crisp Highlight Fold Crease -->
+    <path d="M 512 454 L 676 260 L 704 260 C 746 260 780 294 780 336" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="6" stroke-linecap="round"/>
   </g>
 </svg>

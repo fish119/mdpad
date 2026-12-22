@@ -12,17 +12,15 @@
 /* -------------------------------------------------------------------------- */
 /* WebView2 基于 Chromium，::-webkit-scrollbar 生效；编辑器/TOC 的更具体规则会覆盖此处 */
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 *::-webkit-scrollbar-track {
   background: transparent;
 }
 *::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
-  border-radius: 4px;
-  border: 2px solid transparent;
-  background-clip: content-box;
+  background: var(--line);
+  border-radius: 3px;
 }
 
 /* -------------------------------------------------------------------------- */

@@ -20,7 +20,7 @@
 
 ## 🚀 使用方法（Portable 便携版）
 
-1. 前往右侧 [**Releases**](../../releases) 下载最新的 `MDPad-v1.0.5-win64-portable.zip`。
+1. 前往右侧 [**Releases**](../../releases) 下载最新的 `MDPad-v1.0.8-win64-portable.zip`。
 2. 解压到任意**可写目录**（推荐非 C 盘，例如 `E:\Apps\MDPad\`）。
 3. 双击 `mdpad.exe` 即可直接运行（支持 Windows 10 / 11，同级目录会自动生成 `data/` 文件夹存放配置与缓存）。
 
