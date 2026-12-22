@@ -98,13 +98,6 @@ export function EditorPane({
         <div
           ref={scrollRef}
           className="mdp-editor-scroll flex-1 min-h-0 overflow-y-auto"
-          onClick={(e) => {
-            if (!editorMounted || !activeTab) return
-            const target = e.target as HTMLElement | null
-            if (target && !target.closest('.ProseMirror')) {
-              editorRef.current?.getEditor()?.commands.focus('end')
-            }
-          }}
         >
           <div
             className="mdp-editor-paper mx-auto flex min-h-full w-full flex-col bg-surface-lowest"
