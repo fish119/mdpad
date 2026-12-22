@@ -32,6 +32,9 @@ export const extensions = [
   CodeBlockLowlight.configure({
     lowlight,
     languageClassPrefix: 'language-',
+    // 代码块内 Tab / Shift+Tab 以 4 空格缩进 / 反缩进；非代码块不拦截
+    enableTabIndentation: true,
+    tabSize: 4,
   }),
   Code.extend({ excludes: '' }),
   Markdown,
