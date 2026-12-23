@@ -56,6 +56,11 @@ export interface AppInteractionsDeps {
   resolveExternalChange: (tabId: string, path: string) => Promise<void>
   // ---------------- 标签切换 ----------------
   activateTab: (id: string | null) => Promise<boolean>
+  // ---------------- 源码模式 ----------------
+  /** 旧调用方可缺省；缺省时使用内部默认实现（不影响生产路径注入） */
+  sourceModeRef?: MutableRefObject<boolean>
+  setSourceMode?: Dispatch<SetStateAction<boolean>>
+  setSourceReloadTick?: Dispatch<SetStateAction<number>>
   // ---------------- UI / TOC ----------------
   editorReady: boolean
   menu: ContextMenuState | null
@@ -131,7 +136,14 @@ export function useAppInteractions(deps: AppInteractionsDeps) {
   }
 
   const tabActions = useTabActions({ ...deps, openPrompt, guardDirtyTab })
-  const fileActions = useFileActions({ ...deps, openPrompt, showNotice })
+  const fileActions = useFileActions({
+    ...deps,
+    sourceModeRef: deps.sourceModeRef ?? { current: false },
+    setSourceMode: deps.setSourceMode ?? (() => {}),
+    setSourceReloadTick: deps.setSourceReloadTick ?? (() => {}),
+    openPrompt,
+    showNotice,
+  })
 
   // 每次 onChange 都扫 —— 最可靠的信号
   function rescanTocNow() {
@@ -247,6 +259,7 @@ export function useAppInteractions(deps: AppInteractionsDeps) {
     enterEmptyState: tabActions.enterEmptyState,
     openOrFocus: fileActions.openOrFocus,
     showTabInEditor: fileActions.showTabInEditor,
+    toggleSourceMode: fileActions.toggleSourceMode,
     handleCloseTab: tabActions.handleCloseTab,
     handleCloseOthers: tabActions.handleCloseOthers,
     handleReorderTabs: tabActions.handleReorderTabs,

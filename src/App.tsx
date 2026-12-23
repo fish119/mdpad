@@ -41,6 +41,9 @@ export default function App() {
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null
   /** 当前标签的磁盘路径；null 表示草稿或空态 */
   const currentPath = activeTab?.path ?? null
+  /** 源码模式展示的原文：优先取正文缓存（含未保存改动），其次磁盘快照 */
+  const sourceText =
+    activeTabId === null ? '' : (contentRef.current.get(activeTabId) ?? activeTab?.lastSavedContent ?? '')
 
   // ---------------- 界面状态与 ref（收拢在 useAppState） ----------------
   const state = useAppState()
@@ -95,6 +98,7 @@ export default function App() {
   const openOrFocus: AppInteractions['openOrFocus'] = (...args) => actionsRef.current!.openOrFocus(...args)
   const handleNewDraft: AppInteractions['handleNewDraft'] = (...args) => actionsRef.current!.handleNewDraft(...args)
   const handleOpenFileDialog: AppInteractions['handleOpenFileDialog'] = (...args) => actionsRef.current!.handleOpenFileDialog(...args)
+  const toggleSourceMode: AppInteractions['toggleSourceMode'] = (...args) => actionsRef.current!.toggleSourceMode(...args)
 
   // ---------------- 保存管线（防抖 / 在飞写盘 / 写入版本号收拢在 useSavePipeline） ----------------
   const savePipeline = useSavePipeline({
@@ -250,6 +254,7 @@ export default function App() {
     saveActive,
     openQuickOpen: () => setQuickOpen(true),
     openSearch: () => setSearchOpen(true),
+    toggleSourceMode,
     dialog,
     prompt,
     externalPrompt,
@@ -292,6 +297,7 @@ export default function App() {
       closeGuard={closeGuard}
       TiptapEditor={TiptapEditor}
       editorRef={editorRef}
+      sourceText={sourceText}
       onPickSearchHit={(hit, query) => revealSearchHit(hit.path, hit.line, query, openOrFocus)}
     />
   )

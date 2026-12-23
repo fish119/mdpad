@@ -11,6 +11,7 @@ interface Actions {
   saveActive: () => Promise<void>
   openQuickOpen: () => void
   openSearch: () => void
+  toggleSourceMode: () => void
 }
 
 function createActions(): Actions {
@@ -20,6 +21,7 @@ function createActions(): Actions {
     saveActive: vi.fn(async () => {}),
     openQuickOpen: vi.fn(),
     openSearch: vi.fn(),
+    toggleSourceMode: vi.fn(),
   }
 }
 
@@ -124,6 +126,11 @@ describe('useShortcuts 快捷键分流与阻断', () => {
     expect(actions.handleNewDraft).toHaveBeenCalledTimes(1)
     expect(newEvent.defaultPrevented).toBe(true)
 
+    // Ctrl+/：切换 Markdown 源码模式
+    const slashEvent = dispatchKey('/')
+    expect(actions.toggleSourceMode).toHaveBeenCalledTimes(1)
+    expect(slashEvent.defaultPrevented).toBe(true)
+
     // Ctrl+Shift+F：先阻止默认行为再打开搜索；不带 Shift 的 Ctrl+F 不拦截
     const searchEvent = dispatchKey('F', { shiftKey: true })
     expect(actions.openSearch).toHaveBeenCalledTimes(1)
@@ -170,6 +177,7 @@ describe('useShortcuts 快捷键分流与阻断', () => {
         ['o', { shiftKey: true }],
         ['s', {}],
         ['f', { shiftKey: true }],
+        ['/', {}],
       ] as [string, KeyboardEventInit][]) {
         const event = dispatchKey(key, init)
         expect(event.defaultPrevented).toBe(true)
@@ -179,6 +187,7 @@ describe('useShortcuts 快捷键分流与阻断', () => {
       expect(actions.openQuickOpen).not.toHaveBeenCalled()
       expect(actions.saveActive).not.toHaveBeenCalled()
       expect(actions.openSearch).not.toHaveBeenCalled()
+      expect(actions.toggleSourceMode).not.toHaveBeenCalled()
       await act(async () => {
         localRoot.unmount()
       })

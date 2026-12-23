@@ -60,6 +60,9 @@ export interface AppLayoutProps {
   themeMode: ThemeMode
   setThemeMode: Dispatch<SetStateAction<ThemeMode>>
   editorMounted: boolean
+  sourceMode: boolean
+  sourceReloadTick: number
+  sourceText: string
   scrollRef: MutableRefObject<HTMLDivElement | null>
   tocItems: TocItem[]
   activeHeadingId: string | null
@@ -132,6 +135,9 @@ export function AppLayout({
   themeMode,
   setThemeMode,
   editorMounted,
+  sourceMode,
+  sourceReloadTick,
+  sourceText,
   scrollRef,
   tocItems,
   activeHeadingId,
@@ -244,6 +250,9 @@ export function AppLayout({
         handleReorderTabs={handleReorderTabs}
         saveAsDraft={saveAsDraft}
         editorMounted={editorMounted}
+        sourceMode={sourceMode}
+        sourceReloadTick={sourceReloadTick}
+        sourceText={sourceText}
         scrollRef={scrollRef}
         editorRef={editorRef}
         TiptapEditor={TiptapEditor}

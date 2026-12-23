@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ContextMenuState, NameDialogState, TreeNode, Workspace } from '../types'
 import type {
   PromptChoice,
@@ -54,6 +54,15 @@ export function useAppState() {
   const [editorReady, setEditorReady] = useState(false)
   /** 首屏壳渲染后再挂载编辑器，避免 Tiptap 阻塞窗口显示 */
   const [editorMounted, setEditorMounted] = useState(false)
+  /** Markdown 源码模式（Ctrl+/ 切换） */
+  const [sourceMode, setSourceMode] = useState(false)
+  /** 提交阶段同步源码模式，供事件回调 / showTabInEditor 读取最新值 */
+  const sourceModeRef = useRef(false)
+  useLayoutEffect(() => {
+    sourceModeRef.current = sourceMode
+  }, [sourceMode])
+  /** 源码框重载信号：进入源码态 / 退出后重试 / 源码态切标签时递增 */
+  const [sourceReloadTick, setSourceReloadTick] = useState(0)
 
   // ---------------- 编辑器 / 保存相关 ref ----------------
   /** 编辑画布的滚动容器：切标签时记忆 / 恢复每个标签的滚动位置 */
@@ -116,6 +125,11 @@ export function useAppState() {
     setEditorReady,
     editorMounted,
     setEditorMounted,
+    sourceMode,
+    setSourceMode,
+    sourceModeRef,
+    sourceReloadTick,
+    setSourceReloadTick,
     scrollRef,
     loadedTabIdRef,
     guardResolveRef,

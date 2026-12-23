@@ -1542,3 +1542,63 @@ it('T2：快捷打开弹窗开启时全局快捷键被阻断，Enter 打开选�
   expect(tabTitles()).toEqual(['a.md'])
   expect(editorText()).toBe('AAAA')
 })
+
+// v1.0.10：Ctrl+/ 切换 Markdown 源码模式，源码框原文直接写盘，不经过 Tiptap 重新序列化
+it('Ctrl+/ 切换源码模式：源码框显示原文、Tab 插入制表符、自动保存原文、再切回所见即所得', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  let editorHost = query('.mdp-editor-host')
+  for (let i = 0; i < 100 && !editorHost; i++) {
+    await act(async () => {
+      await tick()
+    })
+    editorHost = query('.mdp-editor-host')
+  }
+  expect(editorHost).not.toBeNull()
+  const toggle = () =>
+    act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '/', ctrlKey: true, cancelable: true }),
+      )
+    })
+
+  await toggle()
+  const area = query<HTMLTextAreaElement>('textarea[aria-label="Markdown 源码"]')
+  expect(area).not.toBeNull()
+  expect(area!.value).toBe('# A\n\nAAA')
+  // 源码态下 Tiptap 编辑器仍挂载，只是被 hidden 包裹
+  expect(host.querySelector('.mdp-editor-paper > div.hidden')).not.toBeNull()
+  expect(query('.mdp-editor-host')).toBe(editorHost)
+
+  vi.useFakeTimers()
+  try {
+    // 源码框内 Tab 插入制表符（happy-dom 无 execCommand，走 setRangeText 兜底）
+    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    await act(async () => {
+      area!.setSelectionRange(5, 5)
+      area!.dispatchEvent(tabEvent)
+    })
+    expect(tabEvent.defaultPrevented).toBe(true)
+    expect(area!.value).toBe('# A\n\n\tAAA')
+
+    // 在源码框继续输入原文：通过原生 setter 绕过 React value tracker 触发 onChange
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    await act(async () => {
+      setValue.call(area, '# A\n\n\tAAA 原样*文本*')
+      area!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await advanceFake(600)
+    await advanceFake(0)
+    expect(written[`${DIR}\\a.md`]).toBe('# A\n\n\tAAA 原样*文本*')
+
+    // 再按 Ctrl+/ 切回所见即所得并重新载入
+    await toggle()
+    await advanceFake(0)
+    expect(query('textarea[aria-label="Markdown 源码"]')).toBeNull()
+    expect(host.querySelector('.mdp-editor-paper > div.hidden')).toBeNull()
+    expect(query('.mdp-editor-host')).toBe(editorHost)
+    expect(editorText()).toContain('原样')
+  } finally {
+    vi.useRealTimers()
+  }
+})

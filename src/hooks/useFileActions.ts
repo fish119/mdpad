@@ -38,6 +38,10 @@ export interface FileActionsDeps {
   // ---------------- 外部变更 / 标签切换 ----------------
   resolveExternalChange: (tabId: string, path: string) => Promise<void>
   activateTab: (id: string | null) => Promise<boolean>
+  // ---------------- 源码模式 ----------------
+  sourceModeRef: MutableRefObject<boolean>
+  setSourceMode: Dispatch<SetStateAction<boolean>>
+  setSourceReloadTick: Dispatch<SetStateAction<number>>
   // ---------------- 跨 hook 依赖 ----------------
   openPrompt: (
     title: string,
@@ -72,6 +76,9 @@ export function useFileActions(deps: FileActionsDeps) {
     activeTabId,
     resolveExternalChange,
     activateTab,
+    sourceModeRef,
+    setSourceMode,
+    setSourceReloadTick,
     openPrompt,
     showNotice,
     onTabShown,
@@ -134,7 +141,13 @@ export function useFileActions(deps: FileActionsDeps) {
     const md = contentRef.current.get(tab.id) ?? tab.lastSavedContent
     // S3：只按「当前载入的是哪个标签」判断；显式重载 / 弃改回退通过 force 强制刷新
     const mustLoad = options?.force === true || loadedTabIdRef.current !== tab.id
-    if (mustLoad) {
+    if (mustLoad && sourceModeRef.current) {
+      // 源码态：不把原文载入 Tiptap（避免解析降级 / 序列化改写原文），只标记对应关系并让源码框重载
+      loadedTabIdRef.current = tab.id
+      setTocItems([])
+      setActiveHeadingId(null)
+      setSourceReloadTick((n) => n + 1)
+    } else if (mustLoad) {
       const result = handle.loadContent(md, tab.selection)
       if (result === 'failed') {
         // 载入失败：编辑器已清空，与当前标签保持对应（不会把别的标签正文写进本标签）；
@@ -182,6 +195,29 @@ export function useFileActions(deps: FileActionsDeps) {
     return true
   }
 
+  /** Ctrl+/ 切换源码模式：进入时直接显示原文；退出时强制重载 Tiptap 并在降级时追加提示 */
+  function toggleSourceMode() {
+    const id = activeTabIdRef.current
+    const tab = getTab(id)
+    if (!tab) return
+    if (!sourceModeRef.current) {
+      // 同步写 ref，保证紧随其后的提交阶段内 showTabInEditor 能读到最新模式
+      sourceModeRef.current = true
+      setSourceMode(true)
+      setSourceReloadTick((n) => n + 1)
+      return
+    }
+    sourceModeRef.current = false
+    setSourceMode(false)
+    showTabInEditor(getTab(id), { force: true })
+    const next = getTab(id)
+    if (next?.unsupportedReason) {
+      showNotice(
+        `「${next.title}」${next.unsupportedReason}，已暂停自动保存；可按 Ctrl+/ 切回源码模式查看和修改原文`,
+      )
+    }
+  }
+
   // activeTabId 变化、或编辑器实例新建后，把当前标签载入编辑器
   useLayoutEffect(() => {
     if (!editorReady) return
@@ -220,6 +256,7 @@ export function useFileActions(deps: FileActionsDeps) {
     queueOpenFile,
     openOrFocus,
     showTabInEditor,
+    toggleSourceMode,
     handleOpenFileDialog,
     handleNewDraft,
   }

@@ -5,6 +5,7 @@ import type { Tab } from '../types'
 import { TabBar } from './TabBar'
 import { StatusBar } from './StatusBar'
 import { EmptyState } from './EmptyState'
+import { SourcePane } from './SourcePane'
 import type { TiptapEditorHandle } from './TiptapEditor'
 import type { PromptChoice, PromptState } from './dialogs/types'
 import { useEditorStats } from '../hooks/useEditorStats'
@@ -33,6 +34,9 @@ export interface EditorPaneProps {
   handleReorderTabs: (fromId: string, toId: string) => void
   saveAsDraft: (tabId: string) => Promise<boolean>
   editorMounted: boolean
+  sourceMode: boolean
+  sourceReloadTick: number
+  sourceText: string
   scrollRef: MutableRefObject<HTMLDivElement | null>
   editorRef: MutableRefObject<TiptapEditorHandle | null>
   TiptapEditor: EditorComponent
@@ -47,10 +51,37 @@ export function EditorPane({
   tabs, activeTabId, activeTab, dirty, displayName, currentPath, fullPath,
   currentFileOutsideWorkspace, handleAddCurrentDir, activateTab, handleCloseTab,
   handleCloseOthers, handleReorderTabs, saveAsDraft, editorMounted, scrollRef,
+  sourceMode, sourceReloadTick, sourceText,
   editorRef, TiptapEditor, onEditorChange, onEditorReady, openPrompt,
   handleOpenFileDialog, handleNewDraft,
 }: EditorPaneProps) {
   const stats = useEditorStats({ editorRef, activeTabId, editorMounted })
+
+  const editorNode = (
+    <Suspense
+      fallback={
+        <div className="px-section py-gutter-xl text-xs text-fg-muted" role="status">
+          正在加载编辑器…
+        </div>
+      }
+    >
+      <TiptapEditor
+        ref={(inst) => {
+          editorRef.current = inst
+        }}
+        initialContent=""
+        onReady={onEditorReady}
+        onChange={onEditorChange}
+        onLoadError={(message) => {
+          void openPrompt(
+            '内容校验提示',
+            `编辑器检测到无法完整解析的内容（${message}），部分内容可能未按原样显示；保存前请留意。`,
+            { cancel: false },
+          )
+        }}
+      />
+    </Suspense>
+  )
 
   return (
     <main className="mdp-main flex min-h-0 min-w-0 flex-1 flex-col">
@@ -104,29 +135,18 @@ export function EditorPane({
             style={{ maxWidth: 'var(--editor-content-width)' }}
           >
             {editorMounted && activeTab ? (
-              <Suspense
-                fallback={
-                  <div className="px-section py-gutter-xl text-xs text-fg-muted" role="status">
-                    正在加载编辑器…
-                  </div>
-                }
-              >
-                <TiptapEditor
-                  ref={(inst) => {
-                    editorRef.current = inst
-                  }}
-                  initialContent=""
-                  onReady={onEditorReady}
-                  onChange={onEditorChange}
-                  onLoadError={(message) => {
-                    void openPrompt(
-                      '内容校验提示',
-                      `编辑器检测到无法完整解析的内容（${message}），部分内容可能未按原样显示；保存前请留意。`,
-                      { cancel: false },
-                    )
-                  }}
-                />
-              </Suspense>
+              <>
+                {/* 常驻同一位置的包裹层：源码态 hidden，所见即所得态 display:contents，保证 TiptapEditor 不卸载 */}
+                <div className={sourceMode ? 'hidden' : 'contents'}>{editorNode}</div>
+                {sourceMode ? (
+                  <SourcePane
+                    tabId={activeTabId}
+                    reloadTick={sourceReloadTick}
+                    text={sourceText}
+                    onChange={onEditorChange}
+                  />
+                ) : null}
+              </>
             ) : (
               <EmptyState onOpenFile={handleOpenFileDialog} onNewDraft={handleNewDraft} />
             )}

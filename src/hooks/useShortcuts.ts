@@ -7,6 +7,7 @@ export interface ShortcutsDeps {
   saveActive: () => Promise<void>
   openQuickOpen: () => void
   openSearch: () => void
+  toggleSourceMode: () => void
   dialog: NameDialogState | null
   prompt: object | null
   externalPrompt: object | null
@@ -29,6 +30,7 @@ export function useShortcuts(deps: ShortcutsDeps): void {
     saveActive: deps.saveActive,
     openQuickOpen: deps.openQuickOpen,
     openSearch: deps.openSearch,
+    toggleSourceMode: deps.toggleSourceMode,
   })
   /** 弹窗 / 外部变更提示开启时短路全局快捷键（M-13）；经 ref 读取最新值，避免闭包陈旧 */
   const blockedRef = useRef(isBlocked(deps))
@@ -41,6 +43,7 @@ export function useShortcuts(deps: ShortcutsDeps): void {
       saveActive: deps.saveActive,
       openQuickOpen: deps.openQuickOpen,
       openSearch: deps.openSearch,
+      toggleSourceMode: deps.toggleSourceMode,
     }
     blockedRef.current = isBlocked(deps)
   })
@@ -51,7 +54,7 @@ export function useShortcuts(deps: ShortcutsDeps): void {
       if (e.repeat) return
       if (!(e.ctrlKey || e.metaKey)) return
       const key = e.key.toLowerCase()
-      if (key !== 'n' && key !== 'o' && key !== 's' && key !== 'f') return
+      if (key !== 'n' && key !== 'o' && key !== 's' && key !== 'f' && key !== '/') return
       // Ctrl+F 不带 Shift 不拦截；Ctrl+Shift+F 同样必须先阻断 WebView2 默认行为再判断模态
       if (key === 'f') {
         if (!e.shiftKey) return
@@ -66,7 +69,8 @@ export function useShortcuts(deps: ShortcutsDeps): void {
       // 任一模态（含外部变更提示）开启时不执行应用内动作；右键菜单不算模态，不拦截
       if (blockedRef.current) return
       const actions = actionsRef.current
-      if (key === 'n') void actions.handleNewDraft()
+      if (key === '/') actions.toggleSourceMode()
+      else if (key === 'n') void actions.handleNewDraft()
       else if (key === 'o' && e.shiftKey) actions.openQuickOpen()
       else if (key === 'o') void actions.handleOpenFileDialog()
       else void actions.saveActive()
