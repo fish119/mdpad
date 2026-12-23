@@ -84,6 +84,11 @@ describe('parseClipboard', () => {
     expect(parseClipboard(null, 'a\tb\n1\t2')).toBeNull()
   })
 
+  it('行首 Tab 的多行文本返回 null', () => {
+    expect(parseClipboard(null, '\t缩进段落一\n\t缩进段落二')).toBeNull()
+    expect(parseClipboard(null, '第一行\n第二行')).toBeNull()
+  })
+
   it('纯文本（无表格）返回 null', () => {
     expect(parseClipboard(null, 'just a line')).toBeNull()
     expect(parseClipboard('<p>no table</p>', 'just a line')).toBeNull()
