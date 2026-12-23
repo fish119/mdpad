@@ -5,8 +5,8 @@
 
 ## A. 版本与门禁
 
-- ☐ 版本号一致：`package.json` / `package-lock.json` / `src-tauri/Cargo.toml` / `src-tauri/Cargo.lock`（`mdpad` 条目）/ `src-tauri/tauri.conf.json`
-- ☐ `npm run check` 7/7 通过（日志 `logs/`）
+- ☐ 版本号一致：`package.json` / `package-lock.json` / `src-tauri/Cargo.toml` / `src-tauri/Cargo.lock`（`mdpad` 条目）/ `src-tauri/tauri.conf.json`，以及 `README.md` 的下载文件名
+- ☐ `npm run check` 全部步骤通过（以当次终端输出 N/N 为准，日志 `logs/`）
 - ☐ `cargo test`（`src-tauri`）通过
 - ☐ 本版若新增或修改了门禁脚本，已做反向验证（故意违规 → 确认失败）
 - ☐ `git status --short` 无无关改动混入
