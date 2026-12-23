@@ -87,7 +87,7 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
           if (!text) return false
           return insertPlainText(ed, text, inCodeBlock)
         }
-        // ② Excel 表格优先：剪贴板含 HTML <table> 或多行/含 \t 的 TSV 时仍插入干净表格
+        // ② Excel 表格优先：剪贴板含 HTML <table> 时插入干净表格
         const html = dt?.getData('text/html') || ''
         const matrix = parseClipboard(html || null, text || null)
         if (matrix) {

@@ -1,9 +1,9 @@
 /**
  * Excel 表格剪贴板双向转换（纯函数，无第三方/网络依赖，可直接单元测试）。
  *
- * 方向一（Excel -> 编辑器）：把剪贴板 text/html 里的 <table>，或降级 text/plain 的
- * \t 分隔 TSV，解析为干净的二维文本矩阵；彻底剥离 Excel 的 width / colwidth /
- * colgroup / style / class / nowrap 等冗余属性。
+ * 方向一（Excel -> 编辑器）：把剪贴板 text/html 里的 <table> 解析为干净的二维
+ * 文本矩阵；彻底剥离 Excel 的 width / colwidth / colgroup / style / class /
+ * nowrap 等冗余属性。纯文本含 \t 不再按 TSV 转表格。
  *
  * 方向二（编辑器 -> Excel）：把二维矩阵同时生成标准 TSV（text/plain）与无多余样式
  * 的极简 <table>（text/html），保证粘回 Excel 不串列、不带脏样式。
@@ -30,18 +30,14 @@ export function parseTsv(text: string): TableMatrix {
   return normalizeMatrix(rows.map(splitTsvLine))
 }
 
-/** 优先解析 HTML 表格，降级解析 TSV；两者都不是表格时返回 null。 */
+/** 剪贴板 HTML 含 <table> 时返回表格矩阵，否则返回 null（纯文本含 \t 不再转表格）。 */
 export function parseClipboard(
   html: string | null | undefined,
-  text: string | null | undefined,
+  _text: string | null | undefined,
 ): TableMatrix | null {
   if (html) {
     const table = parseHtmlTable(html)
     if (table && table.length > 0) return table
-  }
-  if (text && text.includes('\t')) {
-    const tsv = parseTsv(text)
-    if (tsv.length > 0) return tsv
   }
   return null
 }

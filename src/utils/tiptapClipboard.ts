@@ -246,8 +246,8 @@ function selectionToPlainText(ed: Editor): string {
 }
 
 /**
- * 右键菜单「粘贴」：程序化读取只能拿到 text/plain，按与 Ctrl+V 相同的优先级处理
- * （代码块纯文本 -> 表格矩阵 -> Markdown 语法 -> 字面文本）。
+ * 右键菜单「粘贴」：程序化读取只能拿到 text/plain，不再把含 Tab 的纯文本识别为表格，
+ * 处理顺序为 代码块纯文本 -> Markdown 语法 -> 字面文本。
  */
 export function pasteTextLikeCtrlV(ed: Editor, text: string): void {
   if (isSelectionInCodeBlock(ed)) {

@@ -80,11 +80,8 @@ describe('parseClipboard', () => {
     expect(parseClipboard(html, 'ignored')).toEqual([['x']])
   })
 
-  it('无 HTML 时降级解析 TSV', () => {
-    expect(parseClipboard(null, 'a\tb\n1\t2')).toEqual([
-      ['a', 'b'],
-      ['1', '2'],
-    ])
+  it('纯文本含 Tab 不再转表格', () => {
+    expect(parseClipboard(null, 'a\tb\n1\t2')).toBeNull()
   })
 
   it('纯文本（无表格）返回 null', () => {

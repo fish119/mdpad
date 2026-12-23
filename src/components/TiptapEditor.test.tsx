@@ -605,7 +605,7 @@ it('粘贴 Excel 区域（HTML <table> + TSV）插入 table 节点且不触发 o
   await t.unmount()
 })
 
-it('粘贴多行 TSV（无 HTML）插入 table 节点且不触发 onLoadError', async () => {
+it('粘贴多行 TSV（无 HTML）不再转表格', async () => {
   const t = setup()
   await t.mount('')
   const ed = t.handle()!.getEditor()!
@@ -614,8 +614,8 @@ it('粘贴多行 TSV（无 HTML）插入 table 节点且不触发 onLoadError', 
     ed.view.dom.dispatchEvent(pasteEvent({ text: 'a\tb\n1\t2' }))
   })
   const { nodes } = collectNodes(ed)
-  expect(nodes).toContain('table')
-  expect(t.text()).toBe('ab12')
+  expect(nodes).not.toContain('table')
+  expect(t.text()).toBe('a\tb1\t2')
   expect(t.onLoadError).not.toHaveBeenCalled()
   await t.unmount()
 })
