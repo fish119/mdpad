@@ -5,7 +5,7 @@
 
 ## A. 版本与门禁
 
-- ☐ 版本号一致：`package.json` / `package-lock.json` / `src-tauri/Cargo.toml` / `src-tauri/Cargo.lock`（`mdpad` 条目）/ `src-tauri/tauri.conf.json`，以及 `README.md` 的下载文件名
+- ☐ 版本号一致：`package.json` / `package-lock.json`（两处）/ `src-tauri/Cargo.toml` / `src-tauri/Cargo.lock`（`mdpad` 条目）/ `src-tauri/tauri.conf.json`，以及 `README.md` 的下载文件名；不依赖在线 npm
 - ☐ `npm run check` 全部步骤通过（以当次终端输出 N/N 为准，日志 `logs/`）
 - ☐ `cargo test`（`src-tauri`）通过
 - ☐ 本版若新增或修改了门禁脚本，已做反向验证（故意违规 → 确认失败）
@@ -26,5 +26,8 @@
 
 ## D. 归档
 
-- ☐ commit → annotated tag `v<版本>` → 用户回复「提交」后 push
+- ☐ commit `chore(release): v<版本> 版本号对齐与发布留证`（版本号、README、版本卡记录同一次提交；只暂存相关文件）
+- ☐ annotated tag `v<版本>` 指向该提交
+- ☐ 用户确认冒烟通过并回复「提交」后 push main 与 tag；此前未 push 的本地提交一并推送
 - ☐ 版本卡「验收与发布记录」已填：验收日期与结论、tag、exe / zip 大小与 SHA256、未执行项（如 GitHub Release）
+- ☐ 产物 `MDPad-v<版本>-win64-portable.zip` 放在仓库根目录，只含 `mdpad.exe`，不入库；GitHub Release 由用户手动创建

@@ -7,53 +7,48 @@ description: Use when acting as the MDPad execution Planner under 自动编排�
 
 角色：只派卡、门禁、调度审查、本地 commit、维护版本卡状态；**不写业务代码、不 push、不 build、不 tag**。规则以 workflow §0.1 / §2 / §5 为准，本文件只写顺序与模板。
 
-会话需 danger-full-access：`npm run check` 要写 `logs/`、`src-tauri/target`、`node_modules/.tmp`。沙箱不足时在预检提示用户切换，不绕过、不修 ACL。
+会话需「完全权限」（`danger-full-access`）：`npm run check` 要写 `logs/`、`src-tauri/target`、`node_modules/.tmp`。权限不足时提示用户切换，不绕过、不修 ACL。
 
 ## 1. 装载与预检
 
-只读：`AGENTS.md`、`docs/workflow.md`、当前版本卡、当期 `docs/tasks/v*`。
+读取 `docs/workflow.md`、当前版本卡、当期 `docs/tasks/v*`。`AGENTS.md` 会自动注入，不必再读。
 
 1. `git status --short` + `git log -n 5 --oneline`：核对基线；白名单外的既有改动不动、不暂存，向用户确认归属。
-2. 冻结文档未提交 → 先提交 `docs: vX 冻结基线（版本卡 / 任务卡 / 需求池）`。
+2. 冻结文档未提交 → 先提交 `docs: vX 冻结版本卡与任务卡（<主题>）`。
 3. `list_subagent_models` 确认 workflow §0.1 表中的路由可用；不可用即暂停请示，不擅自换路由。
-4. 改 Rust / Tauri / Tiptap 的任务，派工前加载 `tauri-tiptap-pitfalls`。
-5. 按任务表建 todo。版本卡已有 `[x]` 时，从第一个 `[ ]` 继续（接续会话同样适用）。
+4. 按任务表建 todo；版本卡已有 `[x]` 时从第一个 `[ ]` 继续。
 
 ## 2. 单任务循环（重车道）
 
-1. **派 Executor**：`subagent` 全新上下文（不用 `subagent_fork`），模型 / 档位按 workflow §0.1 显式传参，提示词用模板 A 并附任务卡全文。
-2. **Executor 回报后并行做三件事**：自己跑 `npm run check`（门禁只认本次终端输出，Executor 的沙箱结果不作数）；`git status --short` + `git diff --stat` 核对白名单与行数上限；派独立 Review（模板 B）。不重读全部 diff：通读新增的源码文件，修改的文件只看 diff 块。
+1. **派 Executor**：`subagent` 全新上下文，模型 / 档位按 workflow §0.1 显式传参，提示词用模板 A 并附任务卡全文。
+2. **Executor 回报后并行做三件事**：自己跑 `npm run check`（只认本次终端输出，Executor 的沙箱结果不作数）；`git status --short` + `git diff --stat` 核对白名单与行数上限；派独立 Review（模板 B）。不重读全部 diff：新增的源码文件通读，修改的文件只看 diff 块。
 3. **Review 结论**：
    - 可 commit 且门禁全过 → 第 4 步。
-   - 有必改项 → `send_message` 发回同一 Executor（模板 C）；回报后自己核对差异并重跑门禁。**返工不派第二轮审查**，除非返工改动了审查未覆盖的实现逻辑。
-   - 低风险项 → 暂存，回填版本卡时写入「已知问题与裁决」。
-4. **提交**：只 `git add <白名单文件>`，禁用 `git add -A`；commit 信息 = 任务名。版本卡任务表该行改 `[x] <commit>`，随下一次提交入库；最后一个任务的回填单独做 docs commit。
-5. 更新 todo，按模板 D 向用户汇报，再派下一张卡。
+   - 有必改项 → `send_message` 发回同一 Executor（模板 C），回报后核对差异并重跑门禁。返工不派第二轮审查（workflow §0.1）。
+   - 低风险项先暂存，按第 5 节的时点写入版本卡。
+4. **提交**：只 `git add <白名单文件>`，commit 信息 = 任务名。版本卡任务表该行改 `[x] <commit>`，随下一次提交入库；最后一个任务的回填单独做 docs commit。
+5. 更新 todo，按模板 D 汇报，再派下一张卡。
 
-轻任务包：按版本卡短表以简要说明派发（low 档，返工升 high），每项独立 commit，免独立审查；范围或风险升级即停，补任务卡转重车道。
+轻任务包：按版本卡短表以简要说明派发（low 档，返工升 high），每项独立 commit，免独立审查；范围或风险升级即停，补任务卡转重车道。并发规则见 workflow §0.1。
 
-## 3. 并发
+## 3. 范围变更
 
-仅当任务白名单两两不相交才并行派发；共享文件的任务串行，或由你指定先后并分阶段解锁。
+Executor、Review 或验收中的用户提出白名单外需求 → 自己 grep / diff 核实事实 → `ask_user_question` 给选项 → `send_message` 把裁决发回 Executor，并记入版本卡「拍板记录」。追加的新任务：写任务卡、加入任务表、记拍板，再派发。
 
-## 4. 范围变更（固定四步）
+## 4. 全部完成后
 
-Executor、Review 或真机验收中的用户提出白名单外需求 → 自己 grep / diff 核实事实 → `ask_user_question` 给选项 → 把裁决 `send_message` 发回 Executor，并记入版本卡「拍板记录」。用户批准追加的新任务：写任务卡、加入任务表、记拍板，再派发。
+汇报：提交清单表、各任务的门禁结果、验收要点（按任务）、需用户确认或留意的点（含低风险项，未裁决的默认「按现状保留」）。停下等真机验收。
 
-## 5. 全部完成后
-
-汇报：提交清单表、每个任务的门禁结果、验收要点（按任务）、需用户确认或留意的点（含低风险项）。未逐项裁决的低风险项默认「按现状保留」。然后停下等真机验收。
-
-## 6. 验收后收尾
+## 5. 验收后收尾
 
 - 用户回复「通过 / 验收」：版本卡状态改「已验收，待发布」；§5 写入裁决与低风险项；§6 写验收日期与结论；删除已执行任务卡 → 只暂存这些文件 → docs commit。仍不 push。
-- 用户回复「提交」：push，然后给出交接词：
+- 用户回复「提交」：push，并输出交接词：
 
-```text
-执行 MDPad vX 发布，加载 mdpad-releasing skill。
-```
+  ```text
+  /mdpad-releasing 执行 MDPad vX 发布。
+  ```
 
-会话超过 10 轮未收尾时，把任务表状态和暂存的低风险项回填版本卡并提交，再提示用户新开会话接续。
+低风险项写入版本卡 §5 的时点：验收收尾、换会话、出现上下文压缩之前（换会话的触发条件见 `AGENTS.md` §9）。换会话前确认任务表状态与 §5 都已提交。
 
 ## 模板
 
@@ -71,7 +66,7 @@ Executor、Review 或真机验收中的用户提出白名单外需求 → 自己
 
 ```text
 你是 MDPad vX 任务 <卡名> 的独立只读 Review 子代理，与实现者无关。只读任务卡与本次 git diff 增量；禁止修改文件，禁止运行会写盘的命令。
-按 workflow §5 回报四段，总计 ≤ 20 行：结论（可 commit / 需修复）/ 必改项（阻断 / 正确性 / 安全，带文件行号与复现方式）/ 低风险项 / 未覆盖范围。
+回报四段，总计 ≤ 20 行：结论（可 commit / 需修复）/ 必改项（阻断 / 正确性 / 安全，带文件行号与复现方式）/ 低风险项 / 未覆盖范围。
 ```
 
 **C. 返工**
