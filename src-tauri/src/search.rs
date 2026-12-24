@@ -36,12 +36,13 @@ pub async fn search_workspace_text(query: String, roots: Vec<String>) -> Result<
     if needle.is_empty() {
         return Err("搜索词不能为空".into());
     }
-    tauri::async_runtime::spawn_blocking(move || search_roots(&needle, &roots))
+    let show_hidden = crate::fs::show_hidden_entries()?;
+    tauri::async_runtime::spawn_blocking(move || search_roots(&needle, &roots, show_hidden))
         .await
         .map_err(|e| e.to_string())
 }
 
-fn search_roots(needle: &str, roots: &[String]) -> Vec<SearchHit> {
+fn search_roots(needle: &str, roots: &[String], show_hidden: bool) -> Vec<SearchHit> {
     let mut hits = Vec::new();
     for root in roots {
         if hits.len() >= MAX_TOTAL_HITS {
@@ -49,13 +50,13 @@ fn search_roots(needle: &str, roots: &[String]) -> Vec<SearchHit> {
         }
         let root = Path::new(root);
         if root.is_dir() {
-            collect_dir(root, needle, &mut hits);
+            collect_dir(root, needle, &mut hits, show_hidden);
         }
     }
     hits
 }
 
-fn collect_dir(dir: &Path, needle: &str, hits: &mut Vec<SearchHit>) {
+fn collect_dir(dir: &Path, needle: &str, hits: &mut Vec<SearchHit>, show_hidden: bool) {
     if hits.len() >= MAX_TOTAL_HITS {
         return;
     }
@@ -77,11 +78,11 @@ fn collect_dir(dir: &Path, needle: &str, hits: &mut Vec<SearchHit>) {
             break;
         }
         if is_dir {
-            if name.starts_with('.') || IGNORED_DIRS.contains(&name.as_str()) {
+            if (!show_hidden && name.starts_with('.')) || IGNORED_DIRS.contains(&name.as_str()) {
                 continue;
             }
-            collect_dir(&path, needle, hits);
-        } else if !name.starts_with('.') && name.to_lowercase().ends_with(".md") {
+            collect_dir(&path, needle, hits, show_hidden);
+        } else if (show_hidden || !name.starts_with('.')) && name.to_lowercase().ends_with(".md") {
             search_file(&path, needle, hits);
         }
     }
@@ -170,7 +171,7 @@ mod tests {
             fs::write(dir.join(name), body).expect("写入测试文件失败");
         }
         let missing = dir.join("missing").to_string_lossy().to_string();
-        let hits = search_roots("needle", &[missing, dir.to_string_lossy().to_string()]);
+        let hits = search_roots("needle", &[missing, dir.to_string_lossy().to_string()], false);
         cleanup_temp_dir(&dir);
 
         let names: Vec<String> = hits
@@ -188,10 +189,46 @@ mod tests {
         for i in 0..5 {
             fs::write(dir.join(format!("f{i}.md")), &many).expect("写入测试文件失败");
         }
-        let hits = search_roots("needle", &[dir.to_string_lossy().to_string()]);
+        let hits = search_roots("needle", &[dir.to_string_lossy().to_string()], false);
         cleanup_temp_dir(&dir);
 
         assert_eq!(hits.len(), 200);
         assert_eq!(hits.iter().filter(|h| h.path.ends_with("f0.md")).count(), 50);
+    }
+
+    #[test]
+    fn search_roots_respects_show_hidden() {
+        let dir = unique_temp_dir("search-hidden");
+        for sub in [".git", ".idea", ".hidden", "node_modules"] {
+            fs::create_dir_all(dir.join(sub)).expect("创建子目录失败");
+        }
+        for (name, body) in [
+            ("top.md", "needle\n"),
+            (".secret.md", "needle\n"),
+            (".secret.txt", "needle\n"),
+            (".hidden/a.md", "needle\n"),
+            (".git/g.md", "needle\n"),
+            (".idea/i.md", "needle\n"),
+            ("node_modules/n.md", "needle\n"),
+        ] {
+            fs::write(dir.join(name), body).expect("写入测试文件失败");
+        }
+        let roots = [dir.to_string_lossy().to_string()];
+        let off_paths: Vec<String> = search_roots("needle", &roots, false)
+            .into_iter()
+            .map(|h| h.path)
+            .collect();
+        let on_hits = search_roots("needle", &roots, true);
+        cleanup_temp_dir(&dir);
+
+        assert_eq!(off_paths.len(), 1, "关闭时仅搜到顶层普通文件：{off_paths:?}");
+        assert!(off_paths[0].ends_with("top.md"));
+
+        let on_paths: Vec<String> = on_hits.into_iter().map(|h| h.path).collect();
+        assert_eq!(on_paths.len(), 5, "开启时应含隐藏目录与隐藏 md，且排除 node_modules / 非 md：{on_paths:?}");
+        for rel in [".secret.md", ".hidden", ".git", ".idea"] {
+            assert!(on_paths.iter().any(|p| p.contains(rel)), "缺少 {rel}：{on_paths:?}");
+        }
+        assert!(!on_paths.iter().any(|p| p.contains("node_modules") || p.ends_with(".secret.txt")));
     }
 }

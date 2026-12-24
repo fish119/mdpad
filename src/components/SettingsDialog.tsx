@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { errMsg, listSystemFonts, setEditorContentWidthPercent, setEditorFontFamily, setThemeMode, type ThemeMode } from '../api'
+import { errMsg, listSystemFonts, setEditorContentWidthPercent, setEditorFontFamily, setShowHidden, setThemeMode, type ThemeMode } from '../api'
 import { CheckIcon, CloseIcon, SearchIcon, SettingsIcon } from './icons'
 
 const CONTENT_WIDTH_MIN = 50
@@ -19,6 +19,9 @@ export function SettingsDialog({
   currentContentWidth,
   themeMode,
   onThemeChange,
+  showHidden,
+  onShowHiddenChange,
+  onHiddenEntriesChanged,
   onChange,
   onWidthChange,
   onClose,
@@ -28,6 +31,9 @@ export function SettingsDialog({
   currentContentWidth: number
   themeMode: ThemeMode
   onThemeChange: (mode: ThemeMode) => void
+  showHidden: boolean
+  onShowHiddenChange: (next: boolean) => void
+  onHiddenEntriesChanged: () => Promise<void>
   onChange: (family: string | null) => void
   onWidthChange: (percent: number) => void
   onClose: () => void
@@ -39,12 +45,14 @@ export function SettingsDialog({
   const [fontSaveStatus, setFontSaveStatus] = useState<SaveStatus>('idle')
   const [fontSaveError, setFontSaveError] = useState<string | null>(null)
   const [themeError, setThemeError] = useState<string | null>(null)
+  const [hiddenError, setHiddenError] = useState<string | null>(null)
   const [widthLocal, setWidthLocal] = useState(currentContentWidth)
   const [widthDebounce, setWidthDebounce] = useState<number | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const currentFamilyRef = useRef(currentFamily)
   const revisionRef = useRef(0)
   const themeRevisionRef = useRef(0)
+  const hiddenRevisionRef = useRef(0)
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
   currentFamilyRef.current = currentFamily
 
@@ -117,6 +125,20 @@ export function SettingsDialog({
     })
   }
 
+  function chooseHidden(next: boolean) {
+    const previous = showHidden
+    const revision = ++hiddenRevisionRef.current
+    setHiddenError(null)
+    onShowHiddenChange(next)
+    void setShowHidden(next)
+      .then(() => onHiddenEntriesChanged())
+      .catch((error) => {
+        if (revision !== hiddenRevisionRef.current) return
+        onShowHiddenChange(previous)
+        setHiddenError(errMsg(error))
+      })
+  }
+
   // 正文宽度 debounce 保存：UI 实时响应，300ms 防抖写盘
   useEffect(() => {
     if (widthDebounce !== null) window.clearTimeout(widthDebounce)
@@ -186,6 +208,20 @@ export function SettingsDialog({
               })}
             </div>
             {themeError ? <p className="text-[11px] text-danger">{themeError}</p> : null}
+          </section>
+
+          {/* 文件 */}
+          <section className="flex flex-col gap-gutter-sm rounded-md border border-line bg-surface-lowest p-gutter-lg">
+            <span className="text-[13px] font-semibold text-fg">文件</span>
+            <label className="flex items-center gap-gutter-sm text-xs text-fg">
+              <input
+                type="checkbox"
+                checked={showHidden}
+                onChange={(event) => chooseHidden(event.target.checked)}
+              />
+              <span>显示以 . 开头的文件或文件夹</span>
+            </label>
+            {hiddenError ? <p className="text-[11px] text-danger">{hiddenError}</p> : null}
           </section>
 
           {/* 编辑器字体 */}

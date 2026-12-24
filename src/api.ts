@@ -129,6 +129,14 @@ export function setThemeMode(mode: ThemeMode): Promise<ThemeMode> {
   return invoke('set_theme_mode', { mode })
 }
 
+export function getShowHidden(): Promise<boolean> {
+  return invoke('get_show_hidden')
+}
+
+export function setShowHidden(hidden: boolean): Promise<boolean> {
+  return invoke('set_show_hidden', { hidden })
+}
+
 export function errMsg(e: unknown): string {
   if (typeof e === 'string') return e
   if (e instanceof Error) return e.message

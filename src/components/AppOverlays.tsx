@@ -38,6 +38,9 @@ export interface AppOverlaysProps {
   setContentWidthPercent: Dispatch<SetStateAction<number>>
   themeMode: ThemeMode
   setThemeMode: Dispatch<SetStateAction<ThemeMode>>
+  showHidden: boolean
+  setShowHidden: Dispatch<SetStateAction<boolean>>
+  onHiddenEntriesChanged: () => Promise<void>
   guard: SaveGuardState
   setGuard: Dispatch<SetStateAction<SaveGuardState>>
   prompt: PromptState | null
@@ -73,6 +76,9 @@ export function AppOverlays({
   setContentWidthPercent,
   themeMode,
   setThemeMode,
+  showHidden,
+  setShowHidden,
+  onHiddenEntriesChanged,
   guard,
   setGuard,
   prompt,
@@ -98,6 +104,9 @@ export function AppOverlays({
           currentContentWidth={contentWidthPercent}
           themeMode={themeMode}
           onThemeChange={setThemeMode}
+          showHidden={showHidden}
+          onShowHiddenChange={setShowHidden}
+          onHiddenEntriesChanged={onHiddenEntriesChanged}
           onChange={setEditorFontFamily}
           onWidthChange={setContentWidthPercent}
           onClose={() => setSettingsOpen(false)}

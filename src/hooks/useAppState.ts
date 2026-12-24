@@ -37,6 +37,8 @@ export function useAppState() {
   /** 主题偏好：启动时由 Rust 配置读出，默认跟随系统 */
   const [themeMode, setThemeMode] = useState<ThemeMode>('system')
   useTheme(themeMode)
+  /** 是否显示以 . 开头的文件或文件夹；启动时由 Rust 配置读出，默认 false */
+  const [showHidden, setShowHidden] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   /** 快捷打开（Ctrl+Shift+O）弹窗开关 */
   const [quickOpen, setQuickOpen] = useState(false)
@@ -108,6 +110,8 @@ export function useAppState() {
     setEditorFontFamily,
     themeMode,
     setThemeMode,
+    showHidden,
+    setShowHidden,
     settingsOpen,
     setSettingsOpen,
     quickOpen,

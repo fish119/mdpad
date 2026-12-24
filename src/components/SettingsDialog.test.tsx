@@ -9,15 +9,19 @@ vi.mock('../api', () => ({
   setEditorContentWidthPercent: vi.fn(async (v: number) => v),
   setEditorFontFamily: vi.fn(async () => null),
   setThemeMode: vi.fn(async (mode: ThemeMode) => mode),
+  setShowHidden: vi.fn(async (hidden: boolean) => hidden),
 }))
-import { setThemeMode } from '../api'
+import { setShowHidden, setThemeMode } from '../api'
 import { SettingsDialog } from './SettingsDialog'
 const persistTheme = vi.mocked(setThemeMode)
+const persistHidden = vi.mocked(setShowHidden)
 let host: HTMLElement
 let root: ReturnType<typeof createRoot>
 let onThemeChange: ReturnType<typeof vi.fn<(mode: ThemeMode) => void>>
+let onShowHiddenChange: ReturnType<typeof vi.fn<(next: boolean) => void>>
+let onHiddenEntriesChanged: ReturnType<typeof vi.fn<() => Promise<void>>>
 let onClose: ReturnType<typeof vi.fn<() => void>>
-async function render(themeMode: ThemeMode = 'system') {
+async function render(themeMode: ThemeMode = 'system', showHidden = false) {
   await act(async () => {
     root.render(
       <SettingsDialog
@@ -26,6 +30,9 @@ async function render(themeMode: ThemeMode = 'system') {
         currentContentWidth={70}
         themeMode={themeMode}
         onThemeChange={onThemeChange}
+        showHidden={showHidden}
+        onShowHiddenChange={onShowHiddenChange}
+        onHiddenEntriesChanged={onHiddenEntriesChanged}
         onChange={vi.fn()}
         onWidthChange={vi.fn()}
         onClose={onClose}
@@ -53,7 +60,11 @@ beforeEach(() => {
   root = createRoot(host)
   persistTheme.mockReset()
   persistTheme.mockImplementation(async (mode: ThemeMode) => mode)
+  persistHidden.mockReset()
+  persistHidden.mockImplementation(async (hidden: boolean) => hidden)
   onThemeChange = vi.fn()
+  onShowHiddenChange = vi.fn()
+  onHiddenEntriesChanged = vi.fn(async () => {})
   onClose = vi.fn()
 })
 afterEach(async () => {
@@ -80,5 +91,40 @@ describe('SettingsDialog 主题切换', () => {
     expect(onThemeChange).toHaveBeenNthCalledWith(1, 'dark')
     expect(onThemeChange).toHaveBeenNthCalledWith(2, 'light')
     expect(host.textContent).toContain('写入失败')
+  })
+})
+
+describe('SettingsDialog 显示隐藏文件', () => {
+  function hiddenCheckbox() {
+    const input = host.querySelector<HTMLInputElement>('input[type="checkbox"]')
+    if (!input) throw new Error('未找到显示隐藏文件复选框')
+    return input
+  }
+  function clickHidden() {
+    return act(async () => {
+      const input = hiddenCheckbox()
+      input.click()
+    })
+  }
+
+  it('勾选时先更新状态，调用 setShowHidden 后调用 onHiddenEntriesChanged', async () => {
+    await render('system', false)
+    expect(hiddenCheckbox().checked).toBe(false)
+    await clickHidden()
+    expect(persistHidden).toHaveBeenCalledWith(true)
+    expect(onShowHiddenChange).toHaveBeenCalledWith(true)
+    expect(onHiddenEntriesChanged).toHaveBeenCalledTimes(1)
+    expect(persistHidden.mock.invocationCallOrder[0]).toBeLessThan(onHiddenEntriesChanged.mock.invocationCallOrder[0])
+  })
+
+  it('写盘失败时回滚原值并显示错误文案', async () => {
+    persistHidden.mockRejectedValueOnce(new Error('隐藏配置写入失败'))
+    await render('system', false)
+    await clickHidden()
+    expect(persistHidden).toHaveBeenCalledWith(true)
+    expect(onShowHiddenChange).toHaveBeenNthCalledWith(1, true)
+    expect(onShowHiddenChange).toHaveBeenNthCalledWith(2, false)
+    expect(onHiddenEntriesChanged).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('隐藏配置写入失败')
   })
 })

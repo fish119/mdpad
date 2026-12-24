@@ -178,6 +178,7 @@ export default function App() {
     getCurrentPath: () => currentPath,
   })
   const { refreshAll, handleRemoveWorkspace } = fileOps
+  const onHiddenEntriesChanged = () => refreshAll(workspacesRef.current)
 
   const externalChanges = useExternalChanges({
     getTab,
@@ -218,6 +219,7 @@ export default function App() {
     setEditorFontFamily,
     setContentWidthPercent,
     setThemeMode: state.setThemeMode,
+    setShowHidden: state.setShowHidden,
     setError,
     setEditorMounted,
     tabs,
@@ -298,6 +300,7 @@ export default function App() {
       TiptapEditor={TiptapEditor}
       editorRef={editorRef}
       sourceText={sourceText}
+      onHiddenEntriesChanged={onHiddenEntriesChanged}
       onPickSearchHit={(hit, query) => revealSearchHit(hit.path, hit.line, query, openOrFocus)}
     />
   )

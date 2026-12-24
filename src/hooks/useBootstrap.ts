@@ -6,6 +6,7 @@ import {
   getEditorContentWidthPercent,
   getEditorFontFamily,
   getOpenTabs,
+  getShowHidden,
   getThemeMode,
   listWorkspaces,
   readFile,
@@ -26,6 +27,7 @@ export interface BootstrapDeps {
   setEditorFontFamily: Dispatch<SetStateAction<string | null>>
   setContentWidthPercent: Dispatch<SetStateAction<number>>
   setThemeMode: Dispatch<SetStateAction<ThemeMode>>
+  setShowHidden: Dispatch<SetStateAction<boolean>>
   setError: Dispatch<SetStateAction<string | null>>
   setEditorMounted: Dispatch<SetStateAction<boolean>>
   tabs: Tab[]
@@ -86,6 +88,7 @@ export function useBootstrap(deps: BootstrapDeps): BootstrapApi {
       setEditorFontFamily,
       setContentWidthPercent,
       setThemeMode,
+      setShowHidden,
       setTrees,
       setExpanded,
       setError,
@@ -94,10 +97,11 @@ export function useBootstrap(deps: BootstrapDeps): BootstrapApi {
       (ws) => ({ ws, error: null as unknown }),
       (error: unknown) => ({ ws: [] as Workspace[], error }),
     )
-    const [themeResult, fontResult, widthResult] = await Promise.allSettled([
+    const [themeResult, fontResult, widthResult, hiddenResult] = await Promise.allSettled([
       getThemeMode(),
       getEditorFontFamily(),
       getEditorContentWidthPercent(),
+      getShowHidden(),
     ])
 
     // 主题、字体、宽度三项都结束后再应用到界面并 show()；任一读取失败仍然继续
@@ -106,6 +110,7 @@ export function useBootstrap(deps: BootstrapDeps): BootstrapApi {
     applyTheme(resolveTheme(mode, systemPrefersDark()))
     if (fontResult.status === 'fulfilled') setEditorFontFamily(fontResult.value)
     if (widthResult.status === 'fulfilled') setContentWidthPercent(widthResult.value ?? 70)
+    if (hiddenResult.status === 'fulfilled') setShowHidden(hiddenResult.value)
     const failed = [themeResult, fontResult, widthResult].find((r) => r.status === 'rejected')
     if (failed?.status === 'rejected') setError(errMsg(failed.reason))
     try {

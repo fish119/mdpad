@@ -59,6 +59,9 @@ export interface AppLayoutProps {
   setContentWidthPercent: Dispatch<SetStateAction<number>>
   themeMode: ThemeMode
   setThemeMode: Dispatch<SetStateAction<ThemeMode>>
+  showHidden: boolean
+  setShowHidden: Dispatch<SetStateAction<boolean>>
+  onHiddenEntriesChanged: () => Promise<void>
   editorMounted: boolean
   sourceMode: boolean
   sourceReloadTick: number
@@ -134,6 +137,9 @@ export function AppLayout({
   setContentWidthPercent,
   themeMode,
   setThemeMode,
+  showHidden,
+  setShowHidden,
+  onHiddenEntriesChanged,
   editorMounted,
   sourceMode,
   sourceReloadTick,
@@ -293,6 +299,9 @@ export function AppLayout({
         setContentWidthPercent={setContentWidthPercent}
         themeMode={themeMode}
         setThemeMode={setThemeMode}
+        showHidden={showHidden}
+        setShowHidden={setShowHidden}
+        onHiddenEntriesChanged={onHiddenEntriesChanged}
         guard={guard}
         setGuard={setGuard}
         prompt={prompt}

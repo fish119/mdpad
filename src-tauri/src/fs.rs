@@ -29,6 +29,9 @@ struct AppConfig {
     /// v1.0.8 主题偏好：system / light / dark；缺省或非法值按 system 处理。
     #[serde(default)]
     theme_mode: Option<String>,
+    /// 是否显示以 . 开头的文件或文件夹；缺省视为 false。
+    #[serde(default)]
+    show_hidden: Option<bool>,
     /// v1.0.1 遗留字段：仅用于读取旧配置，启动时迁移为单个活动标签后不再写回。
     #[serde(default, skip_serializing)]
     last_open_file: Option<String>,
@@ -64,7 +67,7 @@ pub struct TreeNode {
     pub children: Option<Vec<TreeNode>>,
 }
 
-/// 与笔记无关、可安全跳过的目录名（.git 等隐藏目录已由「以 . 开头」规则覆盖）。
+/// 与笔记无关、可安全跳过的非隐藏目录名（以 . 开头的目录由 show_hidden 配置控制）。
 pub(crate) const IGNORED_DIRS: &[&str] = &[
     "node_modules",
     "target",
@@ -72,9 +75,6 @@ pub(crate) const IGNORED_DIRS: &[&str] = &[
     "build",
     "out",
     "__pycache__",
-    ".idea",
-    ".vscode",
-    ".venv",
     "venv",
 ];
 
@@ -388,6 +388,23 @@ pub fn set_theme_mode(mode: String) -> Result<String, String> {
     Ok(mode)
 }
 
+pub(crate) fn show_hidden_entries() -> Result<bool, String> {
+    with_config(|config| config.show_hidden.unwrap_or(false))
+}
+
+#[tauri::command]
+pub fn get_show_hidden() -> Result<bool, String> {
+    show_hidden_entries()
+}
+
+#[tauri::command]
+pub fn set_show_hidden(hidden: bool) -> Result<bool, String> {
+    update_config(|config| {
+        config.show_hidden = Some(hidden);
+    })?;
+    Ok(hidden)
+}
+
 // ---------------------------------------------------------------------------
 // 打开的标签列表（重启恢复；只读写 data/config.json，内容始终从磁盘读回）
 // ---------------------------------------------------------------------------
@@ -458,11 +475,12 @@ pub fn scan_dir(path: String) -> Result<Vec<TreeNode>, String> {
     if !dir.is_dir() {
         return Err("文件夹不存在或无法访问".into());
     }
-    Ok(read_dir_recursive(dir))
+    let show_hidden = show_hidden_entries()?;
+    Ok(read_dir_recursive(dir, show_hidden))
 }
 
 /// 递归扫描目录树。遇到无权限访问的子目录直接跳过，避免整棵树扫描失败。
-fn read_dir_recursive(dir: &Path) -> Vec<TreeNode> {
+fn read_dir_recursive(dir: &Path, show_hidden: bool) -> Vec<TreeNode> {
     let mut nodes = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -478,17 +496,17 @@ fn read_dir_recursive(dir: &Path) -> Vec<TreeNode> {
         let is_dir = file_type.is_dir();
 
         if is_dir {
-            if name.starts_with('.') || IGNORED_DIRS.contains(&name.as_str()) {
+            if (!show_hidden && name.starts_with('.')) || IGNORED_DIRS.contains(&name.as_str()) {
                 continue;
             }
-            let children = read_dir_recursive(&path);
+            let children = read_dir_recursive(&path, show_hidden);
             nodes.push(TreeNode {
                 name,
                 path: path.to_string_lossy().to_string(),
                 is_dir: true,
                 children: Some(children),
             });
-        } else if !name.starts_with('.') && name.to_lowercase().ends_with(".md") {
+        } else if (show_hidden || !name.starts_with('.')) && name.to_lowercase().ends_with(".md") {
             nodes.push(TreeNode {
                 name,
                 path: path.to_string_lossy().to_string(),
@@ -772,7 +790,7 @@ pub fn write_file(
 mod tests {
     use super::{
         AppConfig, MAX_READ_FILE_SIZE, is_case_only_rename, normalize_path, normalize_theme_mode,
-        path_compare_key, paths_equal, read_file, rename_entry_impl, resolve_renamed_name,
+        path_compare_key, paths_equal, read_dir_recursive, read_file, rename_entry_impl, resolve_renamed_name,
         unique_rename_temp_path,
     };
     use crate::watcher::WatcherState;
@@ -1018,6 +1036,50 @@ mod tests {
         let config: AppConfig =
             serde_json::from_str(r#"{"workspaces":[]}"#).expect("旧配置应可解析");
         assert_eq!(normalize_theme_mode(config.theme_mode.as_deref()), "system");
+        assert_eq!(config.show_hidden, None);
         assert!(config.workspaces.is_empty());
+    }
+
+    #[test]
+    fn read_dir_recursive_respects_show_hidden() {
+        let dir = unique_temp_dir("show-hidden");
+        for sub in [".git", ".idea", ".hidden", "node_modules"] {
+            fs::create_dir_all(dir.join(sub)).expect("创建测试目录失败");
+        }
+        for name in [".secret.md", ".secret.txt", ".mdpad-x.tmp", "a.md"] {
+            fs::write(dir.join(name), "x").expect("写入测试文件失败");
+        }
+        fs::write(dir.join(".hidden/a.md"), "x").expect("写入测试文件失败");
+        fs::write(dir.join(".idea/i.md"), "x").expect("写入测试文件失败");
+        fs::write(dir.join("node_modules/n.md"), "x").expect("写入测试文件失败");
+
+        fn rel_paths(root: &Path, nodes: &[super::TreeNode]) -> Vec<String> {
+            let mut out = Vec::new();
+            for node in nodes {
+                let rel = Path::new(&node.path).strip_prefix(root).unwrap().to_string_lossy().to_string();
+                out.push(rel);
+                if let Some(children) = &node.children {
+                    out.extend(rel_paths(root, children));
+                }
+            }
+            out
+        }
+
+        let hidden_off = rel_paths(&dir, &read_dir_recursive(&dir, false));
+        let hidden_on = rel_paths(&dir, &read_dir_recursive(&dir, true));
+        cleanup_temp_dir(&dir);
+
+        for absent in [".git", ".idea", ".hidden", ".secret.md"] {
+            assert!(!hidden_off.iter().any(|p| p == absent), "关闭时不应含 {absent}：{hidden_off:?}");
+        }
+        assert!(hidden_off.iter().any(|p| p == "a.md"));
+        for present in [".git", ".idea", ".hidden", ".secret.md"] {
+            assert!(hidden_on.iter().any(|p| p == present), "开启时应含 {present}：{hidden_on:?}");
+        }
+        let hidden_child = Path::new(".hidden").join("a.md").to_string_lossy().to_string();
+        assert!(hidden_on.contains(&hidden_child), "应含 .hidden/a.md：{hidden_on:?}");
+        for forbidden in ["node_modules", ".secret.txt", ".mdpad-x.tmp"] {
+            assert!(!hidden_on.iter().any(|p| p == forbidden), "开启时仍不应含 {forbidden}：{hidden_on:?}");
+        }
     }
 }
