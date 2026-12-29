@@ -123,3 +123,84 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
 }
+
+#[cfg(test)]
+mod architecture_guards {
+    use std::fs;
+    use std::path::Path;
+
+    /// 校验 tauri.conf.json 核心便携与快捷键安全契约：
+    /// 1. 主窗口必须为 create: false（确保由 setup 手动注入便携 webview2 目录后再建窗）；
+    /// 2. 禁止配置 browserAcceleratorKeys: false 一刀切屏蔽快捷键（防止误杀原生 Ctrl+F）。
+    #[test]
+    fn tauri_conf_enforces_portable_window_and_shortcuts() {
+        let raw = include_str!("../tauri.conf.json");
+        let conf: serde_json::Value =
+            serde_json::from_str(raw).expect("tauri.conf.json 必须为合法 JSON");
+
+        let windows = conf["app"]["windows"]
+            .as_array()
+            .expect("tauri.conf.json 缺少 app.windows 数组");
+        let main_win = windows
+            .iter()
+            .find(|w| w["label"] == "main")
+            .expect("tauri.conf.json 缺少 label 为 main 的主窗口配置");
+
+        assert_eq!(
+            main_win["create"].as_bool(),
+            Some(false),
+            "主窗口必须设置 create: false，以保证 setup 手动挂载便携 webview2 数据目录"
+        );
+
+        let serialized = raw.to_ascii_lowercase();
+        assert!(
+            !serialized.contains("\"browseracceleratorkeys\": false")
+                && !serialized.contains("\"browseracceleratorkeys\":false"),
+            "禁止在 tauri.conf.json 中设置 browserAcceleratorKeys: false（会误杀原生 Ctrl+F）"
+        );
+    }
+
+    /// 校验 Rust 生产源码中不存在 C 盘用户目录环境变量或硬编码路径字面量。
+    #[test]
+    fn rust_sources_forbid_c_drive_user_paths() {
+        let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let entries = fs::read_dir(&src_dir).expect("无法读取 src-tauri/src 目录");
+
+        // 采用拼接方式构造检测词，避免扫描逻辑本身命中测试文本
+        let env_appdata = ["%", "APPDATA", "%"].concat();
+        let env_local = ["%", "LOCAL", "APPDATA", "%"].concat();
+        let var_appdata = ["\"", "APPDATA", "\""].concat();
+        let var_local = ["\"", "LOCAL", "APPDATA", "\""].concat();
+        let c_users_win = ["C:\\", "Users"].concat();
+        let c_users_slash = ["C:/", "Users"].concat();
+
+        let forbidden = [
+            env_appdata.as_str(),
+            env_local.as_str(),
+            var_appdata.as_str(),
+            var_local.as_str(),
+            c_users_win.as_str(),
+            c_users_slash.as_str(),
+        ];
+
+        let mut hits = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let content = fs::read_to_string(&path).expect("读取 Rust 源码失败");
+            // 仅检查生产代码部分（#[cfg(test)] 之前）
+            let prod_code = content.split("#[cfg(test)]").next().unwrap_or(&content);
+            let prod_lower = prod_code.to_ascii_lowercase();
+            for token in forbidden {
+                let token_lower = token.to_ascii_lowercase();
+                if prod_lower.contains(&token_lower) {
+                    hits.push(format!("{} 包含禁止的 C 盘路径/环境变量: {}", path.display(), token));
+                }
+            }
+        }
+
+        assert!(hits.is_empty(), "发现 C 盘路径红线违规：\n{}", hits.join("\n"));
+    }
+}

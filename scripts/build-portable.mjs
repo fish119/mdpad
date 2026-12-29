@@ -36,7 +36,7 @@ if (withIcon) {
   step('重新生成应用图标 (tauri icon app-icon.svg)', `"${LOCAL.tauri}" icon app-icon.svg`)
 }
 if (!skipCheck) {
-  step('TypeScript 类型检查 (tsc --noEmit)', `"${LOCAL.tsc}" --noEmit`)
+  step('TypeScript 类型检查 (tsc -b)', `"${LOCAL.tsc}" -b`)
 }
 step('构建 Portable 便携版 (tauri build --no-bundle)', `"${LOCAL.tauri}" build --no-bundle`)
 

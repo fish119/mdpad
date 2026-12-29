@@ -17,13 +17,9 @@ data/
 Thumbs.db
 *development-retrospective*.md
 
-# 开发日志与截图（本地产物）
+# 开发日志与临时截图（本地产物）
 logs/
 .screenshots/
-.trae-html-share-packages/
-
-# DeepSeek Harness 本地目录
-# .dsh/
 
 # 文档临时目录
 docs/tmp/
