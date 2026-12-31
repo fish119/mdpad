@@ -1,4 +1,4 @@
-import type { Editor } from '@tiptap/core'
+import type { Editor, JSONContent } from '@tiptap/core'
 import {
   Fragment,
   type Mark,
@@ -110,20 +110,24 @@ function replaceDocContent(ed: Editor, md: string): LoadResult {
     ed.commands.setContent('<p></p>', { emitUpdate: false })
     return 'ok'
   }
+  if (!ed.markdown) return 'failed'
+  // 只解析一次 Markdown：严格校验未通过时复用同一份 JSON 做宽松清洗，避免全文重复解析
+  let json: JSONContent
+  try {
+    json = ed.markdown.parse(md)
+  } catch {
+    return 'failed'
+  }
   // 开启内容校验后，setContent 遇到不合法内容会抛出异常（内容保持不变），
   // 必须单独捕获，否则会跳过下面的宽松载入
-  let strictOk = false
   try {
-    strictOk = ed.commands.setContent(md, { contentType: 'markdown', emitUpdate: false })
+    if (ed.commands.setContent(json, { emitUpdate: false })) return 'ok'
   } catch {
     // 严格校验未通过
   }
-  if (strictOk) return 'ok'
   try {
     // 严格校验未通过：退回宽松载入，能显示的内容尽量显示；被丢弃的语法由调用方提示用户并暂停自动保存，
     // 避免把被丢弃的内容写回原文件。载入前先清洗解析结果，保证交给编辑器的是结构合法的文档
-    if (!ed.markdown) return 'failed'
-    const json = ed.markdown.parse(md) as { content?: unknown[] }
     const nodes = (Array.isArray(json.content) ? json.content : [])
       .map((item) => sanitizeParsedJson(ed.schema, item))
       .filter((node): node is PMNode => node !== null)

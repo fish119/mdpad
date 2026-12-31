@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TiptapEditor, type TiptapEditorHandle } from '../components/TiptapEditor'
 import { countChars, countLines, countWords } from '../utils/textStats'
+import { loadIntoEditor } from '../utils/tiptapDoc'
 import { FULL_STATS_DELAY_MS, useEditorStats, type EditorStats } from './useEditorStats'
 
 const INITIAL_MD = '# 标题\n\nHello world 你好'
@@ -158,4 +159,83 @@ it('程序化替换文档（不触发 update）后按新文档重新计算：空
   expect(serialize).toHaveBeenCalledTimes(1)
   expect(latest!.lines).toBe(3)
   expect(latest!.words).toBe(countWords(editor().state.doc.textContent))
+})
+
+it('loadIntoEditor 同步路径不调用 getMarkdown，延迟后只计算一次全文统计', async () => {
+  await mount()
+  await waitReal(FULL_STATS_DELAY_MS * 2)
+  expect(latest).not.toBeNull()
+  expect(latest!.lines).toBe(countLines(INITIAL_MD))
+  const before = latest!
+  const ed = editor()
+  const serialize = vi.spyOn(ed, 'getMarkdown')
+  vi.useFakeTimers()
+
+  const nextMd = '# 直接载入\n\n第一段\n\n第二段'
+  await act(async () => {
+    expect(loadIntoEditor(ed, nextMd, null)).toBe('ok')
+  })
+  // 载入的同步路径：既不序列化全文，也不计算/发布新的全文统计
+  expect(serialize).not.toHaveBeenCalled()
+  expect(latest).toBe(before)
+
+  await advance(FULL_STATS_DELAY_MS - 1)
+  expect(serialize).not.toHaveBeenCalled()
+  expect(latest).toBe(before)
+  await advance(1)
+  expect(serialize).toHaveBeenCalledTimes(1)
+  expect(latest!.lines).toBe(countLines(nextMd))
+  expect(latest!.words).toBe(countWords(ed.state.doc.textContent))
+  expect(latest!.chars).toBe(countChars(ed.state.doc.textContent))
+  // 之后不再重复计算
+  await advance(FULL_STATS_DELAY_MS * 3)
+  expect(serialize).toHaveBeenCalledTimes(1)
+})
+
+it('编辑器句柄 loadContent 同步路径不调用 getMarkdown，延迟后只计算一次全文统计', async () => {
+  await mount()
+  await waitReal(FULL_STATS_DELAY_MS * 2)
+  expect(latest).not.toBeNull()
+  expect(latest!.lines).toBe(countLines(INITIAL_MD))
+  const before = latest!
+  const serialize = vi.spyOn(editor(), 'getMarkdown')
+  vi.useFakeTimers()
+
+  const nextMd = '# 切换文档\n\n第一段\n\n第二段\n\n第三段'
+  await act(async () => {
+    expect(editorRef.current!.loadContent(nextMd, null)).toBe('ok')
+  })
+  expect(serialize).not.toHaveBeenCalled()
+  expect(latest).toBe(before)
+
+  await advance(FULL_STATS_DELAY_MS - 1)
+  expect(serialize).not.toHaveBeenCalled()
+  expect(latest).toBe(before)
+  await advance(1)
+  expect(serialize).toHaveBeenCalledTimes(1)
+  expect(latest!.lines).toBe(countLines(nextMd))
+  expect(latest!.words).toBe(countWords(editor().state.doc.textContent))
+  await advance(FULL_STATS_DELAY_MS * 3)
+  expect(serialize).toHaveBeenCalledTimes(1)
+})
+
+it('降级载入复用同一份 Markdown 解析结果，不重复解析全文', async () => {
+  await mount()
+  await waitReal(FULL_STATS_DELAY_MS * 2)
+  const ed = editor()
+  const parse = vi.spyOn(ed.markdown!, 'parse').mockImplementation(() => ({
+    type: 'doc',
+    content: [
+      { type: 'unknownNodeX' },
+      { type: 'paragraph', content: [{ type: 'text', text: '正文' }] },
+    ],
+  }))
+  vi.useFakeTimers()
+  await act(async () => {
+    expect(editorRef.current!.loadContent('# 降级\n\n正文\n', null)).toBe('degraded')
+  })
+  expect(parse).toHaveBeenCalledTimes(1)
+  expect(ed.state.doc.textContent).toBe('正文')
+  parse.mockRestore()
+  await advance(FULL_STATS_DELAY_MS * 2)
 })
