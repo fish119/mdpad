@@ -1,4 +1,4 @@
-import { Suspense } from 'react'
+import { Suspense, useState } from 'react'
 import type { ComponentType, MutableRefObject, Ref } from 'react'
 import type { Editor } from '@tiptap/core'
 import type { Tab } from '../types'
@@ -62,7 +62,9 @@ export function EditorPane({
   editorRef, TiptapEditor, onEditorChange, onEditorReady, openPrompt,
   handleOpenFileDialog, handleNewDraft, editorFontSize, onEditorFontSizeChange,
 }: EditorPaneProps) {
-  const stats = useEditorStats({ editorRef, activeTabId, editorMounted })
+  /** 编辑器实例就绪计数：实例可能晚于标签激活才挂载（lazy chunk），用于触发统计重新订阅 */
+  const [editorReadyTick, setEditorReadyTick] = useState(0)
+  const stats = useEditorStats({ editorRef, activeTabId, editorMounted, editorReadyTick })
 
   const editorNode = (
     <Suspense
@@ -77,7 +79,12 @@ export function EditorPane({
           editorRef.current = inst
         }}
         initialContent=""
-        onReady={onEditorReady}
+        onReady={(inst) => {
+          onEditorReady(inst)
+          // 只认 handle 上的活实例：StrictMode 下被丢弃实例晚到的 create 不触发无意义的重订阅
+          const live = editorRef.current?.getEditor() ?? null
+          if (live === null || live === inst) setEditorReadyTick((n) => n + 1)
+        }}
         onChange={(md) => onEditorChange(md, 'editor')}
         fontSize={editorFontSize}
         onFontSizeChange={onEditorFontSizeChange}

@@ -11,6 +11,8 @@ const INITIAL_MD = '# 标题\n\nHello world 你好'
 
 let latest: EditorStats | null = null
 let editorRef: { current: TiptapEditorHandle | null }
+let showDeferredEditor: (() => void) | null = null
+let setDeferredActiveTab: ((id: string | null) => void) | null = null
 
 function Probe() {
   const handleRef = useRef<TiptapEditorHandle | null>(null)
@@ -34,6 +36,37 @@ function Probe() {
   )
 }
 
+/** 标签先激活、编辑器实例稍后才挂载的时序（启动恢复 / 首次打开文件） */
+function DeferredProbe() {
+  const handleRef = useRef<TiptapEditorHandle | null>(null)
+  const [activeTabId, setActiveTabId] = useState<string | null>(null)
+  const [editorVisible, setEditorVisible] = useState(false)
+  const [readyTick, setReadyTick] = useState(0)
+  editorRef = handleRef
+  setDeferredActiveTab = setActiveTabId
+  showDeferredEditor = () => setEditorVisible(true)
+  latest = useEditorStats({
+    editorRef: handleRef,
+    activeTabId,
+    editorMounted: true,
+    editorReadyTick: readyTick,
+  })
+  useEffect(() => {
+    setActiveTabId('tab')
+  }, [])
+  return editorVisible ? (
+    <TiptapEditor
+      ref={handleRef}
+      initialContent={INITIAL_MD}
+      onReady={() => setReadyTick((n) => n + 1)}
+      onChange={() => {}}
+      onLoadError={() => {}}
+      fontSize={16}
+      onFontSizeChange={() => {}}
+    />
+  ) : null
+}
+
 let host: HTMLElement
 let root: ReturnType<typeof createRoot>
 
@@ -44,6 +77,8 @@ beforeEach(() => {
   document.body.appendChild(host)
   root = createRoot(host)
   latest = null
+  showDeferredEditor = null
+  setDeferredActiveTab = null
 })
 
 afterEach(async () => {
@@ -56,6 +91,12 @@ afterEach(async () => {
 async function mount() {
   await act(async () => {
     root.render(<Probe />)
+  })
+}
+
+async function mountDeferred() {
+  await act(async () => {
+    root.render(<DeferredProbe />)
   })
 }
 
@@ -238,4 +279,44 @@ it('降级载入复用同一份 Markdown 解析结果，不重复解析全文', 
   expect(ed.state.doc.textContent).toBe('正文')
   parse.mockRestore()
   await advance(FULL_STATS_DELAY_MS * 2)
+})
+
+it('编辑器实例晚于标签激活才挂载时，就绪后自动订阅并在延迟回调中只计算一次', async () => {
+  await mountDeferred()
+  expect(editorRef.current).toBeNull()
+  expect(latest).toBeNull()
+  // 编辑器尚未挂载：等待也不会产生统计
+  await waitReal(60)
+  expect(latest).toBeNull()
+
+  await act(async () => {
+    showDeferredEditor!()
+  })
+  // 挂载瞬间不同步计算
+  expect(latest).toBeNull()
+  const serialize = vi.spyOn(editor(), 'getMarkdown')
+
+  // 等 onReady（setTimeout 0）触发重新订阅后，统计在 200ms 延迟回调中完成
+  const start = Date.now()
+  while (latest === null && Date.now() - start < 1500) await waitReal(10)
+  expect(latest).not.toBeNull()
+  expect(serialize).toHaveBeenCalledTimes(1)
+  const text = editor().state.doc.textContent
+  expect(latest).toEqual({
+    words: countWords(text),
+    chars: countChars(text),
+    lines: countLines(INITIAL_MD),
+    line: 1,
+    column: 1,
+    selected: 0,
+  })
+  // 同一文档版本不再重复计算
+  await waitReal(FULL_STATS_DELAY_MS * 2)
+  expect(serialize).toHaveBeenCalledTimes(1)
+
+  // 没有活动标签时不显示统计
+  await act(async () => {
+    setDeferredActiveTab!(null)
+  })
+  expect(latest).toBeNull()
 })

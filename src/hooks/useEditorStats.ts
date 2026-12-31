@@ -18,6 +18,11 @@ interface Options {
   editorRef: MutableRefObject<TiptapEditorHandle | null>
   activeTabId: string | null
   editorMounted: boolean
+  /**
+   * 编辑器实例就绪信号（每次实例创建完成递增）。
+   * 编辑器是懒加载组件，可能在标签激活之后才挂载：变化时重新尝试订阅。
+   */
+  editorReadyTick?: number
 }
 
 /** 全篇统计（词数、字符数、行数）的去抖时长：连续输入时只在停顿后重算，不占按键的同步路径 */
@@ -32,12 +37,23 @@ type FullStats = Pick<EditorStats, 'words' | 'chars' | 'lines'>
  * 因此按文档缓存，并在输入停顿后重算：移动光标不会触发任何全文处理，长文档连续输入也不卡顿。
  * 以文档对象判断内容是否变化：用户输入与程序化替换（切标签、外部变更后重载）都能覆盖到。
  */
-export function useEditorStats({ editorRef, activeTabId, editorMounted }: Options): EditorStats | null {
+export function useEditorStats({
+  editorRef,
+  activeTabId,
+  editorMounted,
+  editorReadyTick = 0,
+}: Options): EditorStats | null {
   const [stats, setStats] = useState<EditorStats | null>(null)
 
   useEffect(() => {
+    // 没有活动标签（或编辑器尚未到挂载时机）时不显示统计
+    if (!editorMounted || activeTabId === null) {
+      setStats(null)
+      return
+    }
     const editor = editorRef.current?.getEditor()
-    if (!editor || editor.isDestroyed) {
+    // 缺少 Markdown 扩展时无法序列化全文（行数无从计算），不订阅也不显示统计
+    if (!editor || editor.isDestroyed || typeof editor.getMarkdown !== 'function') {
       setStats(null)
       return
     }
@@ -102,7 +118,9 @@ export function useEditorStats({ editorRef, activeTabId, editorMounted }: Option
       editor.off('transaction', onTransaction)
       if (fullTimer !== null) window.clearTimeout(fullTimer)
     }
-  }, [editorMounted, activeTabId, editorRef])
+    // editorReadyTick：编辑器实例晚于标签激活挂载时（启动恢复 / 首次打开文件），
+    // 实例就绪后重新订阅；此时 editorRef 已指向活实例，与上面的提前返回互不重复
+  }, [editorMounted, activeTabId, editorReadyTick, editorRef])
 
   return stats
 }

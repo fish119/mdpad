@@ -126,6 +126,18 @@ async function settle() {
   }
 }
 
+/** 等待文本出现（真实计时）：用于验证无需交互即在 3 秒内出现统计 */
+async function waitForText(needle: string, timeoutMs = 3000): Promise<boolean> {
+  const start = Date.now()
+  while (!(host.textContent ?? '').includes(needle)) {
+    if (Date.now() - start >= timeoutMs) return false
+    await act(async () => {
+      await new Promise<void>((r) => setTimeout(r, 20))
+    })
+  }
+  return true
+}
+
 let host: HTMLElement
 let root: ReturnType<typeof createRoot>
 
@@ -312,6 +324,35 @@ it('重启恢复多个标签并定位到上次的当前标签', async () => {
   expect(tabTitles()).toEqual(['a.md', 'b.md'])
   expect(activeTitle()).toContain('b.md')
   expect(editorText()).toBe('BBBB')
+})
+
+it('启动恢复活动标签：无需交互即显示字数 / 字符数 / 行数', async () => {
+  restore = {
+    tabs: [{ path: `${DIR}\\a.md`, title: 'a.md' }],
+    skipped: 0,
+    activeTabPath: `${DIR}\\a.md`,
+  }
+  await act(async () => {
+    root.render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    )
+  })
+  await settle()
+  expect(activeTitle()).toContain('a.md')
+  expect(editorText()).toBe('AAAA')
+  // 不做任何点击 / 按键 / 标签切换，等待延迟统计出现
+  expect(await waitForText('字数 1 · 字符数 4 · 行数 3')).toBe(true)
+})
+
+it('启动无标签，从文件树打开首个文件：无需额外交互即显示字数 / 字符数 / 行数', async () => {
+  await mountApp()
+  expect(tabTitles()).toEqual([])
+  await openFile(`${DIR}\\a.md`)
+  expect(editorText()).toBe('AAAA')
+  // 打开动作之后不做任何点击 / 按键 / 切换，等待统计出现
+  expect(await waitForText('字数 1 · 字符数 4 · 行数 3')).toBe(true)
 })
 
 it('编辑当前标签：防抖后自动保存到该标签的文件', async () => {
