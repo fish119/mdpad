@@ -305,3 +305,90 @@ describe('useSavePipeline 跨标签防抖保存', () => {
     expect(tabs.find((tab) => tab.id === file.id)!.dirty).toBe(false)
   })
 })
+
+describe('useSavePipeline 读取正文前先 flushMarkdown', () => {
+  function makeEditorRef(flush: () => boolean) {
+    return {
+      current: {
+        getEditor: () => null,
+        loadContent: () => 'ok' as const,
+        getSelection: () => null,
+        flushMarkdown: vi.fn(flush),
+      },
+    }
+  }
+
+  it('手动保存（force）前先 flushMarkdown：写入包含最后一次按键的正文', async () => {
+    const deps = makeDeps()
+    const id = tabs[0].id
+    // 正文缓存还是 250ms 延迟上报前的旧内容
+    deps.contentRef.current.set(id, '# A\n\nAAA')
+    deps.editorRef = makeEditorRef(() => {
+      deps.contentRef.current.set(id, '# A\n\nAAA!')
+      return true
+    })
+    await mount(deps)
+    await act(async () => {
+      await apiRef.current!.saveTab(id, { force: true })
+    })
+    expect(deps.editorRef.current!.flushMarkdown).toHaveBeenCalledTimes(1)
+    expect(api.writeFile).toHaveBeenCalledWith('E:\\docs\\a.md', '# A\n\nAAA!')
+    expect(tabs[0].dirty).toBe(false)
+  })
+
+  it('自动保存防抖到期写盘前先 flushMarkdown：不丢 250ms 内的最后一次按键', async () => {
+    const deps = makeDeps()
+    const id = tabs[0].id
+    deps.contentRef.current.set(id, '# A\n\nAAA')
+    deps.editorRef = makeEditorRef(() => {
+      deps.contentRef.current.set(id, '# A\n\nAAA!')
+      return true
+    })
+    await mount(deps)
+    act(() => {
+      apiRef.current!.scheduleSave(id)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500)
+    })
+    expect(deps.editorRef.current!.flushMarkdown).toHaveBeenCalledTimes(1)
+    expect(api.writeFile).toHaveBeenCalledWith('E:\\docs\\a.md', '# A\n\nAAA!')
+  })
+
+  it('切换文件标签前的补写（旧标签 pending 被新标签挤出）先 flushMarkdown：旧标签写盘包含最后一次按键', async () => {
+    const deps = makeDeps()
+    const tabA = tabs[0]
+    const tabB = { ...createFileTab('E:\\docs\\b.md', 'b.md', '# B\n\nBBB'), dirty: true }
+    tabs = [...tabs, tabB]
+    deps.contentRef.current.set(tabA.id, '# A\n\nAAA')
+    deps.contentRef.current.set(tabB.id, '# B\n\nBBB?')
+    let pending = true
+    deps.editorRef = makeEditorRef(() => {
+      if (!pending) return false
+      pending = false
+      // 编辑器里挂着的仍是旧标签 A 尚未上报的正文
+      deps.contentRef.current.set(tabA.id, '# A\n\nAAA!')
+      return true
+    })
+    await mount(deps)
+    act(() => {
+      apiRef.current!.scheduleSave(tabA.id)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    // 旧标签防抖尚未到期时，新标签开始输入并排队 → 先补写旧标签
+    act(() => {
+      apiRef.current!.scheduleSave(tabB.id)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600)
+    })
+    // 第一次是补写旧标签 A（有待上报内容），第二次是 B 自身保存（已无待上报内容）
+    expect(deps.editorRef.current!.flushMarkdown).toHaveBeenCalledTimes(2)
+    expect(deps.editorRef.current!.flushMarkdown).toHaveReturnedWith(true)
+    expect(deps.editorRef.current!.flushMarkdown).toHaveReturnedWith(false)
+    expect(api.writeFile).toHaveBeenNthCalledWith(1, 'E:\\docs\\a.md', '# A\n\nAAA!')
+    expect(api.writeFile).toHaveBeenNthCalledWith(2, 'E:\\docs\\b.md', '# B\n\nBBB?')
+  })
+})

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
 import { pathExists, readFile } from '../api'
+import type { TiptapEditorHandle } from '../components/TiptapEditor'
 import type { Tab, Workspace } from '../types'
 import { detectSourceFormat, normalizeLineEndings } from '../utils/markdownGuard'
 import { isUnder, samePath } from '../utils/tabs'
@@ -28,6 +29,8 @@ export interface ExternalChangesDeps {
   workspacesRef: MutableRefObject<Workspace[]>
   handleRemoveWorkspace: (path: string) => Promise<void>
   showTabInEditor: (tab: Tab | undefined, options?: { force?: boolean }) => boolean
+  /** 编辑器句柄：与磁盘内容比对前先把尚未序列化的用户编辑上报；旧调用方可缺省 */
+  editorRef?: MutableRefObject<TiptapEditorHandle | null>
 }
 
 export interface ExternalChangesApi {
@@ -76,6 +79,8 @@ export function useExternalChanges(deps: ExternalChangesDeps): ExternalChangesAp
     }
     const tab = getTab(tabId)
     if (!tab || tab.path === null || !samePath(tab.path, path)) return
+    // 与磁盘内容比对前先拿到包含最近一次按键的正文，否则会把「磁盘与本地一致」误判为外部修改
+    depsRef.current.editorRef?.current?.flushMarkdown()
     // 行尾风格不同不算内容变化（编辑器内统一为 \n，磁盘上可能是 \r\n）
     const current = contentRef.current.get(tabId)
     if (current !== undefined && normalizeLineEndings(newMd) === normalizeLineEndings(current)) {

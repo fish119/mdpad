@@ -1604,3 +1604,202 @@ it('Ctrl+/ 切换源码模式：源码框显示原文、Tab 插入制表符、�
     vi.useRealTimers()
   }
 })
+
+/** 假时钟下派发一次全局快捷键并结算同步 / 微任务 */
+async function pressCtrlKeyFake(key: string) {
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, cancelable: true }))
+  })
+  await advanceFake(0)
+}
+
+// v1.0.12 T5：正文 250ms 延迟上报后，读取正文的路径必须先用 flushMarkdown 结清最后一次按键
+it('手动保存：输入后 250ms 内 Ctrl+S，写盘包含最后一次按键', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    expect(liveEditor().getMarkdown()).toBe('# A\n\nAAA!')
+    // 仅推进 30ms（< 250ms 延迟上报）：立即手动保存
+    await pressCtrlKeyFake('s')
+    await advanceFake(0)
+    expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+    expect(host.querySelector('[title="有未保存改动"]')).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('另存为：输入后 250ms 内 Ctrl+S 触发另存，写入包含最后一次按键的正文', async () => {
+  await mountApp()
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true }))
+  })
+  await settle()
+  vi.useFakeTimers()
+  try {
+    await appendTextFake('草稿正文')
+    expect(liveEditor().getMarkdown()).toBe('草稿正文')
+    saveTarget = `${DIR}\\saved.md`
+    await pressCtrlKeyFake('s')
+    await advanceFake(0)
+    await advanceFake(0)
+    expect(written[`${DIR}\\saved.md`]).toBe('草稿正文')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('A 标签输入后 250ms 内切到 B 再切回 A：A 含最后一次按键，B 不受影响', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await openFile(`${DIR}\\b.md`)
+  await clickTab(0)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    expect(liveEditor().getMarkdown()).toBe('# A\n\nAAA!')
+    // 未到 250ms 就切走
+    await clickTabFake(1)
+    expect(activeTitle()).toContain('b.md')
+    expect(liveEditor().getMarkdown()).toBe('# B\n\nBBB')
+    await clickTabFake(0)
+    expect(activeTitle()).toContain('a.md')
+    expect(liveEditor().getMarkdown()).toBe('# A\n\nAAA!')
+    await clickTabFake(1)
+    expect(liveEditor().getMarkdown()).toBe('# B\n\nBBB')
+    // 推进到自动保存：A 写入含最后一次按键的正文，B 未被改动不写盘
+    await advanceFake(600)
+    expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+    expect(written[`${DIR}\\b.md`]).toBeUndefined()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('关闭标签前保存：输入后 250ms 内确认保存，落盘包含最后一次按键', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    const closeBtn = query<HTMLElement>(`${tabSelector} button[title="关闭标签"]`)!
+    await act(async () => {
+      closeBtn.click()
+    })
+    await advanceFake(0)
+    expect(host.textContent).toContain('关闭未保存的标签？')
+    await act(async () => {
+      findButton('保存')!.click()
+    })
+    await advanceFake(0)
+    await advanceFake(0)
+    expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+    expect(tabTitles()).toEqual([])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('退出前保存：输入后 250ms 内确认保存并退出，落盘包含最后一次按键', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    const handler = windowApi.closeHandlers.at(-1)!
+    await act(async () => {
+      handler({ preventDefault: vi.fn() })
+    })
+    await advanceFake(0)
+    expect(host.textContent).toContain('退出前保存更改？')
+    await act(async () => {
+      findButton('保存并退出')!.click()
+    })
+    await advanceFake(0)
+    await advanceFake(0)
+    expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA!')
+    expect(windowApi.destroy).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('切换到源码模式：输入后 250ms 内 Ctrl+/，源码框包含最后一次按键', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '/', ctrlKey: true, cancelable: true }),
+      )
+    })
+    await advanceFake(0)
+    const area = query<HTMLTextAreaElement>('textarea[aria-label="Markdown 源码"]')
+    expect(area).not.toBeNull()
+    expect(area!.value).toBe('# A\n\nAAA!')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('外部变更比对：输入后 250ms 内收到同内容外部变更，不误判为冲突', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    // 磁盘上的新内容与本地最后一次按键完全一致
+    FILES[`${DIR}\\a.md`] = '# A\n\nAAA!'
+    await act(async () => {
+      listeners['fs://file-changed']?.({ payload: `${DIR}\\a.md` })
+    })
+    await advanceFake(0)
+    await advanceFake(0)
+    expect(host.textContent).not.toContain('文件已被外部修改')
+    expect(host.textContent).not.toContain('已被外部修改，已重新加载')
+    expect(liveEditor().getMarkdown()).toBe('# A\n\nAAA!')
+    // 本地仍保持未保存状态，未被外部重载覆盖
+    expect(host.querySelector('[title="有未保存改动"]')).not.toBeNull()
+  } finally {
+    FILES[`${DIR}\\a.md`] = '# A\n\nAAA'
+    vi.useRealTimers()
+  }
+})
+
+it('放弃修改后重新载入：被放弃的编辑不会在随后写回正文缓存', async () => {
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  vi.useFakeTimers()
+  try {
+    await makeDirtyWithFakeTimers()
+    expect(liveEditor().getMarkdown()).toBe('# A\n\nAAA!')
+    const handler = windowApi.closeHandlers.at(-1)!
+    await act(async () => {
+      handler({ preventDefault: vi.fn() })
+    })
+    await advanceFake(0)
+    expect(host.textContent).toContain('退出前保存更改？')
+    await act(async () => {
+      findButton('不保存并退出')!.click()
+    })
+    await advanceFake(0)
+    await advanceFake(0)
+    expect(windowApi.destroy).toHaveBeenCalledTimes(1)
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    // 编辑器重新载入最后落盘版本，不残留被放弃的 '!'
+    expect(liveEditor().getMarkdown()).toBe('# A\n\nAAA')
+    // 越过 250ms 延迟上报窗口：被放弃的编辑不得再写回正文缓存
+    await advanceFake(300)
+    expect(written[`${DIR}\\a.md`]).toBeUndefined()
+    // 再手动保存：写入的必须是最后落盘版本，而不是被放弃的编辑
+    await pressCtrlKeyFake('s')
+    await advanceFake(0)
+    expect(written[`${DIR}\\a.md`]).toBe('# A\n\nAAA')
+  } finally {
+    vi.useRealTimers()
+  }
+})

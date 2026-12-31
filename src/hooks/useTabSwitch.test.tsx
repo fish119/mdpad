@@ -2,7 +2,7 @@
 import { act, useEffect } from 'react'
 import type { MutableRefObject } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TiptapEditorHandle } from '../components/TiptapEditor'
 import type { Tab } from '../types'
 import { createDraftTab, createFileTab } from '../utils/tabs'
@@ -65,6 +65,7 @@ beforeEach(async () => {
   editorRef = {
     current: {
       getSelection: () => selection,
+      flushMarkdown: vi.fn(() => false),
     } as unknown as TiptapEditorHandle,
   }
   scrollRef = {
@@ -144,5 +145,29 @@ describe('useTabSwitch 标签切换与快照', () => {
     expect(updates).toEqual([
       { id: tabA.id, patch: { selection: { anchor: 2, head: 4 }, scrollTop: 77 } },
     ])
+  })
+
+  it('切走前先 flushMarkdown 完成待上报编辑，再快照选区并切换', async () => {
+    const tabA = tabs[0]
+    const flushMarkdown = vi.fn(() => {
+      // 模拟延迟上报在 flush 时把最新正文写回缓存，并移动了选区
+      contentRef.current.set(tabA.id, '# A!')
+      selection = { anchor: 5, head: 6 }
+      return true
+    })
+    editorRef.current = {
+      getSelection: () => selection,
+      flushMarkdown,
+    } as unknown as TiptapEditorHandle
+    await act(async () => {
+      await apiRef.current!.activateTab(tabs[1].id)
+    })
+    expect(flushMarkdown).toHaveBeenCalledTimes(1)
+    expect(contentRef.current.get(tabA.id)).toBe('# A!')
+    // 快照读到的是 flush 之后的选区：flush 必须先于快照与切换
+    expect(updates).toEqual([
+      { id: tabA.id, patch: { selection: { anchor: 5, head: 6 }, scrollTop: 120 } },
+    ])
+    expect(activeTabIdRef.current).toBe(tabs[1].id)
   })
 })

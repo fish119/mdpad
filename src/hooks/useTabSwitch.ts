@@ -37,6 +37,11 @@ export function useTabSwitch(deps: TabSwitchDeps): TabSwitchApi {
     onActiveTabChange,
   } = deps
 
+  // 编辑器的正文是停止输入后才序列化上报的：切走前先完成上报，当前标签的内容才是完整的
+  function flushPendingMarkdown() {
+    editorRef.current?.flushMarkdown()
+  }
+
   function snapshotActiveTab() {
     const id = activeTabIdRef.current
     const tab = getTab(id)
@@ -53,6 +58,7 @@ export function useTabSwitch(deps: TabSwitchDeps): TabSwitchApi {
   async function activateTab(id: string | null): Promise<boolean> {
     if (id === activeTabIdRef.current) return true
     if (id !== null && !getTab(id)) return false
+    flushPendingMarkdown()
     snapshotActiveTab()
     setActiveTabId(id)
     onActiveTabChange?.()

@@ -124,6 +124,7 @@ export default function App() {
     contentRef,
     editVersionRef,
     setError,
+    editorRef,
   })
   const {
     scheduleSave,
@@ -153,6 +154,7 @@ export default function App() {
     activateTab: (id) => activateTab(id),
     refreshAll: (list) => refreshAll(list),
     setError,
+    editorRef,
   })
   const { discardTabChanges, saveTabOrDraft, saveActive } = saveActions
 
@@ -210,6 +212,7 @@ export default function App() {
     workspacesRef,
     handleRemoveWorkspace,
     showTabInEditor,
+    editorRef,
   })
   const { externalPrompt, handleExternalFileChange, handlePathRemoved } = externalChanges
 

@@ -141,6 +141,10 @@ export function useFileActions(deps: FileActionsDeps) {
     const md = contentRef.current.get(tab.id) ?? tab.lastSavedContent
     // S3：只按「当前载入的是哪个标签」判断；显式重载 / 弃改回退通过 force 强制刷新
     const mustLoad = options?.force === true || loadedTabIdRef.current !== tab.id
+    if (mustLoad) {
+      // 编辑器里还是上一篇文档：先把其中尚未序列化上报的编辑交还给它的标签，再决定如何显示目标标签
+      editorRef.current?.flushMarkdown()
+    }
     if (mustLoad && sourceModeRef.current) {
       // 源码态：不把原文载入 Tiptap（避免解析降级 / 序列化改写原文），只标记对应关系并让源码框重载
       loadedTabIdRef.current = tab.id
@@ -201,6 +205,8 @@ export function useFileActions(deps: FileActionsDeps) {
     const tab = getTab(id)
     if (!tab) return
     if (!sourceModeRef.current) {
+      // 源码框显示的是正文缓存：进入前先完成当前标签尚未序列化编辑的上报，缓存里才有最近一次按键
+      editorRef.current?.flushMarkdown()
       // 同步写 ref，保证紧随其后的提交阶段内 showTabInEditor 能读到最新模式
       sourceModeRef.current = true
       setSourceMode(true)

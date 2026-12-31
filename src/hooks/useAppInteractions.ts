@@ -119,6 +119,8 @@ export function useAppInteractions(deps: AppInteractionsDeps) {
     tabId: string | null,
     options?: { title?: string; note?: string },
   ): Promise<boolean> {
+    // 随后的保存 / 放弃都以正文缓存为准：先把尚未序列化的编辑上报，缓存里才有最近一次按键
+    editorRef.current?.flushMarkdown()
     const tab = getTab(tabId)
     if (!tab || !tab.dirty) return Promise.resolve(true)
     return new Promise<boolean>((resolve) => {

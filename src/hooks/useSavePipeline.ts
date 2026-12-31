@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { MutableRefObject } from 'react'
 import { errMsg, writeFile } from '../api'
+import type { TiptapEditorHandle } from '../components/TiptapEditor'
 import type { Tab } from '../types'
 import { restoreSourceFormat } from '../utils/markdownGuard'
 import { isUnder, pathKey, samePath } from '../utils/tabs'
@@ -11,6 +12,11 @@ interface SavePipelineDeps {
   contentRef: MutableRefObject<Map<string, string>>
   editVersionRef: MutableRefObject<Map<string, number>>
   setError: (msg: string) => void
+  /**
+   * 编辑器句柄：保存前先把尚未序列化的用户编辑上报，读到的正文才是最新的。
+   * 旧调用方可缺省（不影响已有单测的依赖装配）。
+   */
+  editorRef?: MutableRefObject<TiptapEditorHandle | null>
 }
 
 export interface SaveTabOptions {
@@ -184,6 +190,8 @@ export function useSavePipeline(deps: SavePipelineDeps): SavePipelineApi {
     const { getTab, updateTab, contentRef, editVersionRef, setError } = depsRef.current
     const tab = getTab(tabId)
     if (!tab || tab.path === null) return false
+    // 编辑器的正文是停止输入后才序列化上报的：保存前先完成上报，避免把 250ms 内的输入漏写
+    depsRef.current.editorRef?.current?.flushMarkdown()
     const path = tab.path
     const md = contentRef.current.get(tabId) ?? tab.lastSavedContent
     cancelPendingSave(tabId)

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import { save } from '@tauri-apps/plugin-dialog'
 import { errMsg, pathExists, writeFile } from '../api'
+import type { TiptapEditorHandle } from '../components/TiptapEditor'
 import type { Tab, Workspace } from '../types'
 import { restoreSourceFormat } from '../utils/markdownGuard'
 import { dirOf, fileNameOf, samePath } from '../utils/tabs'
@@ -27,6 +28,8 @@ export interface SaveActionsDeps {
   activateTab: (id: string | null) => Promise<boolean>
   refreshAll: (list: Workspace[]) => Promise<void>
   setError: (msg: string) => void
+  /** 编辑器句柄：读取或覆盖正文前先把尚未序列化的用户编辑上报；旧调用方可缺省 */
+  editorRef?: MutableRefObject<TiptapEditorHandle | null>
 }
 
 export interface SaveActionsApi {
@@ -48,6 +51,8 @@ export function useSaveActions(deps: SaveActionsDeps): SaveActionsApi {
     const { getTab, cancelPendingSave, contentRef, updateTab, activeTabIdRef, showTabInEditor } = depsRef.current
     const tab = getTab(tabId)
     if (!tab) return
+    // 先结清编辑器里尚未上报的编辑：否则稍后编辑器重新载入时会把这些已被放弃的内容再写回来
+    depsRef.current.editorRef?.current?.flushMarkdown()
     cancelPendingSave(tabId)
     contentRef.current.set(tabId, tab.lastSavedContent)
     updateTab(tabId, { dirty: false })
@@ -101,6 +106,8 @@ export function useSaveActions(deps: SaveActionsDeps): SaveActionsApi {
     } = depsRef.current
     const tab = getTab(tabId)
     if (!tab) return false
+    // 另存为写入的必须是包含最近一次按键的正文
+    depsRef.current.editorRef?.current?.flushMarkdown()
     const md = contentRef.current.get(tabId) ?? ''
     const defaultPath =
       tab.path ??

@@ -30,6 +30,8 @@ export function useSearchReveal(deps: SearchRevealDeps): SearchRevealApi {
   function locate(tab: Tab, line: number, query: string) {
     const ed = editorRef.current?.getEditor()
     if (!ed || ed.isDestroyed) return
+    // 定位要数清目标行之前有几处匹配：正文必须包含最近一次按键
+    editorRef.current?.flushMarkdown()
     const md = contentRef.current.get(tab.id) ?? tab.lastSavedContent
     const before = countMatchesBeforeLine(md, query, line)
     if (before < 0) return

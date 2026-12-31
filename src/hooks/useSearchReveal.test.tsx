@@ -34,7 +34,12 @@ function makeEditor(doc: PMNode) {
     run: vi.fn(() => true),
   }
   const editor = { isDestroyed: false, state: { doc }, chain: () => chain, view: { domAtPos: () => ({ node: textNode, offset: 0 }) } }
-  const handle = { getEditor: () => editor, loadContent: () => 'ok', getSelection: () => null }
+  const handle = {
+    getEditor: () => editor,
+    loadContent: () => 'ok',
+    getSelection: () => null,
+    flushMarkdown: () => false,
+  }
   return { handle: handle as unknown as TiptapEditorHandle, selected, scrollSpy, element }
 }
 function Probe({ deps, apiRef }: { deps: SearchRevealDeps; apiRef: { current: SearchRevealApi | null } }) {
@@ -130,5 +135,32 @@ describe('useSearchReveal', () => {
     act(() => { apiRef.current!.revealSearchHit('C:\\ws\\a.md', 1, 'zzz', openFile) })
     expect(editor.selected).toEqual([])
     expect(editor.scrollSpy).not.toHaveBeenCalled()
+  })
+  it('定位前先 flushMarkdown：按包含最后一次按键的正文计算匹配序号', async () => {
+    // 旧缓存里目标行之前只有 1 处匹配；flush 后最新正文有 2 处
+    const stale = 'aaa\nBBB\naaa'
+    const latest = 'aaa\naaa\naaa'
+    const tab = makeTab('C:\\ws\\a.md', latest)
+    const editor = makeEditor(docOf('aaa', 'aaa', 'aaa'))
+    const contentRef = { current: new Map([[tab.id, stale]]) }
+    const flushMarkdown = vi.fn(() => {
+      contentRef.current.set(tab.id, latest)
+      return true
+    })
+    editor.handle.flushMarkdown = flushMarkdown
+    const deps: SearchRevealDeps = {
+      editorRef: { current: editor.handle },
+      activeTabIdRef: { current: tab.id },
+      loadedTabIdRef: { current: tab.id },
+      contentRef,
+      findTabByPath: () => tab,
+    }
+    const apiRef = await mount(deps)
+    act(() => {
+      apiRef.current!.revealSearchHit('C:\\ws\\a.md', 3, 'aaa', vi.fn())
+    })
+    expect(flushMarkdown).toHaveBeenCalledTimes(1)
+    // 用旧缓存会得到 k=2（第 2 段 {6,9}）；flush 后应为 k=3（第 3 段 {11,14}）
+    expect(editor.selected).toEqual([{ from: 11, to: 14 }])
   })
 })

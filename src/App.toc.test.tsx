@@ -85,6 +85,7 @@ vi.mock('./components/TiptapEditor', async () => {
             return 'ok'
           },
           getSelection: () => null,
+          flushMarkdown: () => false,
         }))
         return null
       },
