@@ -6,6 +6,12 @@ import { fileNameOf, isUnder } from '../utils/tabs'
 
 export interface SearchDialogProps {
   workspaces: Workspace[]
+  /**
+   * 搜索范围：限定到该工作区；null 或该工作区已不存在时搜索全部工作区。
+   * 受控属性：由上层持有，弹窗关闭重开后沿用上次选择。
+   */
+  scopePath: string | null
+  onScopeChange: (path: string | null) => void
   onPick: (hit: SearchHit, query: string) => void
   onClose: () => void
 }
@@ -42,14 +48,32 @@ function Hint({ children }: { children: ReactNode }) {
   return <div className="px-4 py-6 text-center text-xs text-fg-muted">{children}</div>
 }
 
-/** 全局搜索弹窗：去抖搜索工作区文本，按文件分组展示匹配行，点击某行关闭弹窗并回调 */
-export function SearchDialog({ workspaces, onPick, onClose }: SearchDialogProps) {
+/** 全局搜索弹窗：去抖搜索所选范围内的文本，按文件分组展示匹配行，点击某行关闭弹窗并回调 */
+export function SearchDialog({ workspaces, scopePath, onScopeChange, onPick, onClose }: SearchDialogProps) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchHit[]>([])
   const [searching, setSearching] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const seqRef = useRef(0)
+  /** 限定的范围只在对应工作区仍存在时生效，否则回退为全部工作区 */
+  const scopedPath = useMemo(
+    () => (workspaces.some((ws) => ws.path === scopePath) ? scopePath : null),
+    [workspaces, scopePath],
+  )
+  const roots = useMemo(
+    () => (scopedPath === null ? workspaces.map((ws) => ws.path) : [scopedPath]),
+    [workspaces, scopedPath],
+  )
+  /** 下拉项显示工作区名称；名称重复时附带路径以便区分 */
+  const scopeOptions = useMemo(() => {
+    const nameCount = new Map<string, number>()
+    for (const ws of workspaces) nameCount.set(ws.name, (nameCount.get(ws.name) ?? 0) + 1)
+    return workspaces.map((ws) => ({
+      path: ws.path,
+      label: (nameCount.get(ws.name) ?? 0) > 1 ? `${ws.name}（${ws.path}）` : ws.name,
+    }))
+  }, [workspaces])
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -71,7 +95,7 @@ export function SearchDialog({ workspaces, onPick, onClose }: SearchDialogProps)
   useEffect(() => {
     const q = query.trim()
     const seq = ++seqRef.current
-    if (q.length === 0 || workspaces.length === 0) {
+    if (q.length === 0 || roots.length === 0) {
       setResults([])
       setError(null)
       setSearching(false)
@@ -81,7 +105,7 @@ export function SearchDialog({ workspaces, onPick, onClose }: SearchDialogProps)
     setError(null)
     let cancelled = false
     const timer = window.setTimeout(() => {
-      searchWorkspaceText(q, workspaces.map((ws) => ws.path)).then(
+      searchWorkspaceText(q, roots).then(
         (hits) => {
           if (cancelled || seqRef.current !== seq) return
           setResults(hits)
@@ -99,7 +123,7 @@ export function SearchDialog({ workspaces, onPick, onClose }: SearchDialogProps)
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [query, workspaces])
+  }, [query, roots])
 
   const trimmed = query.trim()
   const groups = useMemo(() => groupHits(results), [results])
@@ -116,7 +140,24 @@ export function SearchDialog({ workspaces, onPick, onClose }: SearchDialogProps)
         onKeyDown={(e) => e.stopPropagation()}
       >
         <div className="border-b border-line px-4 py-3">
-          <h2 className="mb-2 text-xs font-semibold tracking-wide text-fg-muted uppercase">全局搜索</h2>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold tracking-wide text-fg-muted uppercase">全局搜索</h2>
+            <select
+              aria-label="搜索范围"
+              title="搜索范围"
+              value={scopedPath ?? ''}
+              disabled={workspaces.length === 0}
+              onChange={(e) => onScopeChange(e.target.value || null)}
+              className="shrink-0 rounded border border-line bg-surface-lowest px-1.5 py-0.5 text-xs text-fg outline-none focus:border-primary disabled:opacity-50"
+            >
+              <option value="">全部工作区</option>
+              {scopeOptions.map((item) => (
+                <option key={item.path} value={item.path} title={item.path}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </div>
           <input
             ref={inputRef}
             autoFocus

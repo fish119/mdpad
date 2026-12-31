@@ -27,6 +27,9 @@ export interface AppOverlaysProps {
   setQuickOpen: Dispatch<SetStateAction<boolean>>
   searchOpen: boolean
   setSearchOpen: Dispatch<SetStateAction<boolean>>
+  /** 全局搜索限定的范围：工作区路径，null 表示全部工作区 */
+  searchScopePath: string | null
+  setSearchScopePath: Dispatch<SetStateAction<string | null>>
   workspaces: Workspace[]
   onPickSearchHit: (hit: SearchHit, query: string) => void
   trees: Record<string, TreeNode[]>
@@ -65,6 +68,8 @@ export function AppOverlays({
   setQuickOpen,
   searchOpen,
   setSearchOpen,
+  searchScopePath,
+  setSearchScopePath,
   workspaces,
   onPickSearchHit,
   trees,
@@ -138,6 +143,8 @@ export function AppOverlays({
       {searchOpen ? (
         <SearchDialog
           workspaces={workspaces}
+          scopePath={searchScopePath}
+          onScopeChange={setSearchScopePath}
           onPick={onPickSearchHit}
           onClose={() => setSearchOpen(false)}
         />

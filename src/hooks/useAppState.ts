@@ -44,6 +44,11 @@ export function useAppState() {
   const [quickOpen, setQuickOpen] = useState(false)
   /** 全局搜索（Ctrl+Shift+F）弹窗开关 */
   const [searchOpen, setSearchOpen] = useState(false)
+  /**
+   * 全局搜索限定的范围：某个工作区的路径，null 表示全部工作区。
+   * 弹窗关闭后保留（本次运行期间记住上次选择），不写入配置；对应工作区被移除后回退为 null。
+   */
+  const [searchScopePath, setSearchScopePath] = useState<string | null>(null)
   /** 左栏宽度（px），localStorage 持久化 */
   const [leftWidth, setLeftWidth] = useState(() => readStoredInt(LS_LEFT, DEFAULT_LEFT))
   /** 右栏宽度（px），localStorage 持久化 */
@@ -118,6 +123,8 @@ export function useAppState() {
     setQuickOpen,
     searchOpen,
     setSearchOpen,
+    searchScopePath,
+    setSearchScopePath,
     leftWidth,
     setLeftWidth,
     rightWidth,

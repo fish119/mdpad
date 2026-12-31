@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import type {
   CSSProperties,
   Dispatch,
@@ -50,6 +51,9 @@ export interface AppLayoutProps {
   setQuickOpen: Dispatch<SetStateAction<boolean>>
   searchOpen: boolean
   setSearchOpen: Dispatch<SetStateAction<boolean>>
+  /** 全局搜索限定的范围：工作区路径，null 表示全部工作区 */
+  searchScopePath: string | null
+  setSearchScopePath: Dispatch<SetStateAction<string | null>>
   onPickSearchHit: (hit: SearchHit, query: string) => void
   leftWidth: number
   setLeftWidth: Dispatch<SetStateAction<number>>
@@ -128,6 +132,8 @@ export function AppLayout({
   setQuickOpen,
   searchOpen,
   setSearchOpen,
+  searchScopePath,
+  setSearchScopePath,
   onPickSearchHit,
   leftWidth,
   setLeftWidth,
@@ -203,6 +209,11 @@ export function AppLayout({
   const editorFontStack = editorFontFamily
     ? `"${editorFontFamily.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}", 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif`
     : `'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif`
+  // 记住的搜索范围对应的工作区已被移除：回退为全部工作区，避免日后重新添加同一路径时被悄悄沿用
+  useEffect(() => {
+    if (searchScopePath === null) return
+    if (!workspaces.some((ws) => ws.path === searchScopePath)) setSearchScopePath(null)
+  }, [workspaces, searchScopePath, setSearchScopePath])
 
   return (
     <div
@@ -316,6 +327,8 @@ export function AppLayout({
         setQuickOpen={setQuickOpen}
         searchOpen={searchOpen}
         setSearchOpen={setSearchOpen}
+        searchScopePath={searchScopePath}
+        setSearchScopePath={setSearchScopePath}
         workspaces={workspaces}
         onPickSearchHit={onPickSearchHit}
         trees={trees}

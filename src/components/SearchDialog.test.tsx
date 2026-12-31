@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Workspace } from '../types'
@@ -12,12 +12,36 @@ import { searchWorkspaceText } from '../api'
 import { SearchDialog } from './SearchDialog'
 const search = vi.mocked(searchWorkspaceText)
 const ws: Workspace[] = [{ path: 'C:\\ws', name: 'ws' }]
+/**
+ * 模拟上层持有范围状态：SearchDialog 是受控组件，范围由父级保存，
+ * 弹窗关闭重开（卸载再挂载）后沿用。
+ */
+function Harness({ workspaces, initialScope = null }: { workspaces: Workspace[]; initialScope?: string | null }) {
+  const [scopePath, setScopePath] = useState<string | null>(initialScope)
+  const [open, setOpen] = useState(true)
+  return (
+    <>
+      <button type="button" onClick={() => setOpen((prev) => !prev)}>
+        toggle
+      </button>
+      {open ? (
+        <SearchDialog
+          workspaces={workspaces}
+          scopePath={scopePath}
+          onScopeChange={setScopePath}
+          onPick={onPick}
+          onClose={onClose}
+        />
+      ) : null}
+    </>
+  )
+}
 let host: HTMLElement
 let root: ReturnType<typeof createRoot>
 let onPick: ReturnType<typeof vi.fn<(hit: SearchHit, query: string) => void>>
 let onClose: ReturnType<typeof vi.fn<() => void>>
-async function render(workspaces: Workspace[] = ws) {
-  await act(async () => { root.render(<SearchDialog workspaces={workspaces} onPick={onPick} onClose={onClose} />) })
+async function render(workspaces: Workspace[] = ws, initialScope: string | null = null) {
+  await act(async () => { root.render(<Harness workspaces={workspaces} initialScope={initialScope} />) })
 }
 function typeQuery(value: string) {
   const input = host.querySelector('input')!
@@ -25,6 +49,10 @@ function typeQuery(value: string) {
   act(() => { setter.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) })
 }
 const tick = (ms: number) => act(async () => { vi.advanceTimersByTime(ms) })
+function selectScope(value: string) {
+  const select = host.querySelector('select')!
+  act(() => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })) })
+}
 function deferred<T>() {
   let resolve!: (v: T) => void
   let reject!: (e: unknown) => void
@@ -42,10 +70,72 @@ afterEach(async () => {
   await act(async () => { root.unmount() })
   vi.useRealTimers()
 })
+describe('SearchDialog 搜索范围', () => {
+  it('默认「全部工作区」；选择某工作区后只以该工作区为范围用当前关键词重搜，相对路径按所属工作区显示', async () => {
+    const two: Workspace[] = [
+      { path: 'C:\\ws', name: 'ws' },
+      { path: 'C:\\other', name: 'other' },
+    ]
+    await render(two)
+    const select = host.querySelector('select')!
+    expect(select.value).toBe('')
+    expect(select.disabled).toBe(false)
+    expect(Array.from(select.querySelectorAll('option')).map((option) => option.textContent)).toEqual([
+      '全部工作区',
+      'ws',
+      'other',
+    ])
+    search.mockResolvedValue([])
+    typeQuery('needle')
+    await tick(250)
+    expect(search).toHaveBeenLastCalledWith('needle', ['C:\\ws', 'C:\\other'])
+
+    search.mockResolvedValueOnce([{ path: 'C:\\other\\sub\\x.md', line: 7, preview: 'hit-x' }])
+    selectScope('C:\\other')
+    expect(select.value).toBe('C:\\other')
+    await tick(250)
+    expect(search).toHaveBeenCalledTimes(2)
+    expect(search).toHaveBeenLastCalledWith('needle', ['C:\\other'])
+    const text = host.textContent ?? ''
+    expect(text).toContain('hit-x')
+    expect(text).toContain('sub\\x.md')
+    expect(text).not.toContain('other\\sub')
+  })
+  it('名称重复的工作区在下拉项中附带路径', async () => {
+    await render([
+      { path: 'C:\\a\\notes', name: 'notes' },
+      { path: 'D:\\b\\notes', name: 'notes' },
+    ])
+    expect(Array.from(host.querySelectorAll('option')).map((option) => option.textContent)).toEqual([
+      '全部工作区',
+      'notes（C:\\a\\notes）',
+      'notes（D:\\b\\notes）',
+    ])
+  })
+  it('弹窗关闭重开后保留上次选择', async () => {
+    await render(ws)
+    selectScope('C:\\ws')
+    const toggle = () =>
+      act(async () => { host.querySelector('button')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await toggle()
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    await toggle()
+    expect(host.querySelector('select')!.value).toBe('C:\\ws')
+  })
+  it('上次选择的工作区已不存在时回退「全部工作区」并搜索全部工作区', async () => {
+    await render(ws, 'C:\\gone')
+    expect(host.querySelector('select')!.value).toBe('')
+    search.mockResolvedValue([])
+    typeQuery('needle')
+    await tick(250)
+    expect(search).toHaveBeenLastCalledWith('needle', ['C:\\ws'])
+  })
+})
 describe('SearchDialog', () => {
   it('无工作区提示、自动聚焦且 Esc 关闭', async () => {
     await render([])
     expect(host.textContent).toContain('无工作区')
+    expect(host.querySelector('select')!.disabled).toBe(true)
     expect(document.activeElement).toBe(host.querySelector('input'))
     typeQuery('abc')
     await tick(300)
@@ -102,7 +192,7 @@ describe('SearchDialog', () => {
     expect(text).toContain('b-one')
     expect(text).toContain('共 3 条')
     expect(text.indexOf('sub\\b.md')).toBeLessThan(text.indexOf('a.md'))
-    const buttons = Array.from(host.querySelectorAll('button'))
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="option"]'))
     expect(buttons).toHaveLength(3)
     act(() => { buttons[0].dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     expect(onClose).toHaveBeenCalledTimes(1)
