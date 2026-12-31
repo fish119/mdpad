@@ -16,6 +16,8 @@ export type EditorComponent = ComponentType<{
   onReady: (inst: Editor) => void
   onChange: (md: string) => void
   onLoadError: (message: string) => void
+  fontSize: number
+  onFontSizeChange: (size: number) => void
 }>
 
 export interface EditorPaneProps {
@@ -40,6 +42,9 @@ export interface EditorPaneProps {
   scrollRef: MutableRefObject<HTMLDivElement | null>
   editorRef: MutableRefObject<TiptapEditorHandle | null>
   TiptapEditor: EditorComponent
+  /** 编辑区正文字号（px）及其调整回调（Ctrl+滚轮 / Ctrl+0） */
+  editorFontSize: number
+  onEditorFontSizeChange: (size: number) => void
   onEditorChange: (md: string) => void
   onEditorReady: (inst: Editor) => void
   openPrompt: (title: string, message: string, options?: Partial<PromptState>) => Promise<PromptChoice>
@@ -53,7 +58,7 @@ export function EditorPane({
   handleCloseOthers, handleReorderTabs, saveAsDraft, editorMounted, scrollRef,
   sourceMode, sourceReloadTick, sourceText,
   editorRef, TiptapEditor, onEditorChange, onEditorReady, openPrompt,
-  handleOpenFileDialog, handleNewDraft,
+  handleOpenFileDialog, handleNewDraft, editorFontSize, onEditorFontSizeChange,
 }: EditorPaneProps) {
   const stats = useEditorStats({ editorRef, activeTabId, editorMounted })
 
@@ -72,6 +77,8 @@ export function EditorPane({
         initialContent=""
         onReady={onEditorReady}
         onChange={onEditorChange}
+        fontSize={editorFontSize}
+        onFontSizeChange={onEditorFontSizeChange}
         onLoadError={(message) => {
           void openPrompt(
             '内容校验提示',

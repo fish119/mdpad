@@ -45,6 +45,9 @@ export interface AppLayoutProps {
   prompt: PromptState | null
   editorFontFamily: string | null
   setEditorFontFamily: Dispatch<SetStateAction<string | null>>
+  /** 编辑区正文字号（px）及其调整回调（Ctrl+滚轮 / Ctrl+0） */
+  editorFontSize: number
+  onEditorFontSizeChange: (size: number) => void
   settingsOpen: boolean
   setSettingsOpen: Dispatch<SetStateAction<boolean>>
   quickOpen: boolean
@@ -126,6 +129,8 @@ export function AppLayout({
   prompt,
   editorFontFamily,
   setEditorFontFamily,
+  editorFontSize,
+  onEditorFontSizeChange,
   settingsOpen,
   setSettingsOpen,
   quickOpen,
@@ -220,6 +225,7 @@ export function AppLayout({
       className="mdp-app flex h-screen w-screen overflow-hidden bg-surface px-gutter-sm pt-gutter-xs pb-gutter-sm text-fg"
       style={{
         '--editor-font-family': editorFontStack,
+        '--editor-font-size': `${editorFontSize}px`,
         '--editor-content-width': `${contentWidthPercent}%`,
       } as CSSProperties}
     >
@@ -273,6 +279,8 @@ export function AppLayout({
         scrollRef={scrollRef}
         editorRef={editorRef}
         TiptapEditor={TiptapEditor}
+        editorFontSize={editorFontSize}
+        onEditorFontSizeChange={onEditorFontSizeChange}
         onEditorChange={onEditorChange}
         onEditorReady={onEditorReady}
         openPrompt={openPrompt}

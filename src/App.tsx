@@ -1,4 +1,5 @@
-import { lazy, useEffect, useRef } from 'react'
+import { lazy, useCallback, useEffect, useRef } from 'react'
+import { setEditorFontSize as persistEditorFontSize } from './api'
 import type { TiptapEditorHandle } from './components/TiptapEditor'
 import { AppLayout } from './components/AppLayout'
 import type { AppInteractions } from './hooks/useAppInteractions'
@@ -65,6 +66,7 @@ export default function App() {
     setSearchOpen,
     setEditorFontFamily,
     setContentWidthPercent,
+    setEditorFontSize,
     lastSelectedDirRef,
     setEditorMounted,
     scrollRef,
@@ -76,6 +78,21 @@ export default function App() {
 
   // ---------------- 编辑器 / 保存相关 ref ----------------
   const editorRef = useRef<TiptapEditorHandle | null>(null)
+
+  /** 正文字号变化后防抖写入配置：连续滚动缩放只落盘一次 */
+  const fontSizeSaveTimerRef = useRef<number | null>(null)
+  const changeEditorFontSize = useCallback(
+    (size: number) => {
+      setEditorFontSize(size)
+      if (fontSizeSaveTimerRef.current !== null) window.clearTimeout(fontSizeSaveTimerRef.current)
+      fontSizeSaveTimerRef.current = window.setTimeout(() => {
+        fontSizeSaveTimerRef.current = null
+        // 写盘失败不影响本次显示的字号，下次调整时会再次写入
+        void persistEditorFontSize(size).catch(() => {})
+      }, 400)
+    },
+    [setEditorFontSize],
+  )
 
   // 全局搜索命中定位：目标标签载入后由 useFileActions 的布局 effect 末尾回调消费待定位项
   const { revealSearchHit, consumePendingReveal } = useSearchReveal({
@@ -218,6 +235,7 @@ export default function App() {
     setExpanded,
     setEditorFontFamily,
     setContentWidthPercent,
+    setEditorFontSize,
     setThemeMode: state.setThemeMode,
     setShowHidden: state.setShowHidden,
     setError,
@@ -299,6 +317,7 @@ export default function App() {
       closeGuard={closeGuard}
       TiptapEditor={TiptapEditor}
       editorRef={editorRef}
+      onEditorFontSizeChange={changeEditorFontSize}
       sourceText={sourceText}
       onHiddenEntriesChanged={onHiddenEntriesChanged}
       onPickSearchHit={(hit, query) => revealSearchHit(hit.path, hit.line, query, openOrFocus)}

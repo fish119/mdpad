@@ -88,6 +88,16 @@ export function setEditorContentWidthPercent(percent: number): Promise<number> {
   return invoke('set_editor_content_width_percent', { percent })
 }
 
+/** 编辑区正文字号（px，10～32）；未配置时后端返回默认值 16 */
+export function getEditorFontSize(): Promise<number> {
+  return invoke('get_editor_font_size')
+}
+
+/** 写入正文字号；后端夹取到范围内后返回实际写入值 */
+export function setEditorFontSize(size: number): Promise<number> {
+  return invoke('set_editor_font_size', { size })
+}
+
 export interface OpenTabRecord {
   path: string
   title: string

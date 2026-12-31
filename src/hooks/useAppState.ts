@@ -10,6 +10,7 @@ import type { TocItem } from '../components/TocPanel'
 import { readStoredInt } from '../utils/safeStorage'
 import { DEFAULT_LEFT, DEFAULT_RIGHT, LS_LEFT, LS_RIGHT } from '../utils/layout'
 import type { ThemeMode } from '../api'
+import { EDITOR_FONT_SIZE_DEFAULT } from '../utils/editorZoom'
 import { useTheme } from './useTheme'
 
 /**
@@ -34,6 +35,8 @@ export function useAppState() {
   const [prompt, setPrompt] = useState<PromptState | null>(null)
   /** 编辑器正文字体；null 表示使用系统默认字体 */
   const [editorFontFamily, setEditorFontFamily] = useState<string | null>(null)
+  /** 编辑区正文字号（px）：Ctrl+滚轮调整，启动时由 Rust 配置读出，默认 16 */
+  const [editorFontSize, setEditorFontSize] = useState(EDITOR_FONT_SIZE_DEFAULT)
   /** 主题偏好：启动时由 Rust 配置读出，默认跟随系统 */
   const [themeMode, setThemeMode] = useState<ThemeMode>('system')
   useTheme(themeMode)
@@ -113,6 +116,8 @@ export function useAppState() {
     setPrompt,
     editorFontFamily,
     setEditorFontFamily,
+    editorFontSize,
+    setEditorFontSize,
     themeMode,
     setThemeMode,
     showHidden,

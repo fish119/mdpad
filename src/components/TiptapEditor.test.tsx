@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { act, StrictMode } from 'react'
+import { act, StrictMode, useState } from 'react'
+import type { ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CellSelection, TableMap } from '@tiptap/pm/tables'
@@ -10,7 +11,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-function setup() {
+function setup(extra: Partial<ComponentProps<typeof TiptapEditor>> = {}) {
   ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
     true
   const host = document.createElement('div')
@@ -19,9 +20,13 @@ function setup() {
   const onReady = vi.fn()
   const onChange = vi.fn()
   const onLoadError = vi.fn()
+  const onFontSizeChange = vi.fn()
+  const { fontSize: initialFontSize = 16, ...restProps } = extra
   let handle: TiptapEditorHandle | null = null
-  const render = (initial: string) =>
-    root.render(
+  /** 受控父组件：像 App 一样持有字号状态，回调后以新值回传给编辑器 */
+  function Harness({ initial }: { initial: string }) {
+    const [fontSize, setFontSize] = useState(initialFontSize)
+    return (
       <StrictMode>
         <TiptapEditor
           ref={(h) => {
@@ -31,11 +36,21 @@ function setup() {
           onReady={onReady}
           onChange={onChange}
           onLoadError={onLoadError}
+          fontSize={fontSize}
+          onFontSizeChange={(size) => {
+            onFontSizeChange(size)
+            setFontSize(size)
+          }}
+          {...restProps}
         />
-      </StrictMode>,
+      </StrictMode>
     )
+  }
+  const render = (initial: string) => root.render(<Harness initial={initial} />)
   return {
     render,
+    host,
+    onFontSizeChange,
     onChange,
     onLoadError,
     handle: () => handle,
@@ -60,6 +75,85 @@ it('挂载后显示初始内容，且不把初始化当作用户输入', async (
   expect(t.handle()!.getEditor()?.isDestroyed).toBe(false)
   expect(t.text()).toBe('AAAA')
   expect(t.onChange).not.toHaveBeenCalled()
+  await t.unmount()
+})
+
+/**
+ * 在宿主节点上派发一次滚轮事件，返回事件对象以便检查是否已阻止默认行为。
+ * happy-dom 的 WheelEvent 不读取修饰键初始化项，Ctrl / Meta 需手动补上。
+ */
+function wheelOn(target: Element, init: WheelEventInit) {
+  const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: init.deltaY ?? 0 })
+  for (const key of ['ctrlKey', 'metaKey'] as const) {
+    if (init[key]) Object.defineProperty(event, key, { value: true, configurable: true })
+  }
+  act(() => {
+    target.dispatchEvent(event)
+  })
+  return event
+}
+
+// v1.0.12：编辑区 Ctrl+滚轮缩放正文字号
+it('Ctrl+滚轮：上滚放大、下滚缩小，每格 1 px，并阻止页面滚动；不带 Ctrl 的滚轮不缩放也不拦截', async () => {
+  const t = setup()
+  await t.mount('# A\n\n正文')
+  const host = t.host.querySelector('.mdp-editor-host')!
+  const plain = wheelOn(host, { deltaY: -100 })
+  expect(plain.defaultPrevented).toBe(false)
+  expect(t.onFontSizeChange).not.toHaveBeenCalled()
+
+  const up = wheelOn(host, { deltaY: -100, ctrlKey: true })
+  expect(up.defaultPrevented).toBe(true)
+  expect(t.onFontSizeChange).toHaveBeenCalledTimes(1)
+  expect(t.onFontSizeChange).toHaveBeenLastCalledWith(17)
+  expect(t.host.textContent).toContain('字号 17 px')
+
+  // 连续滚动以本地值为准，不依赖上层状态是否已更新
+  wheelOn(host, { deltaY: -100, ctrlKey: true })
+  wheelOn(host, { deltaY: 100, ctrlKey: true })
+  expect(t.onFontSizeChange.mock.calls.map((call) => call[0])).toEqual([17, 18, 17])
+
+  // Meta 键同样视为缩放修饰键
+  wheelOn(host, { deltaY: 100, metaKey: true })
+  expect(t.onFontSizeChange).toHaveBeenLastCalledWith(16)
+  await t.unmount()
+})
+
+it('字号到达 10 或 32 的边界后不再变化，但仍阻止页面滚动', async () => {
+  const t = setup({ fontSize: 32 })
+  await t.mount('')
+  const host = t.host.querySelector('.mdp-editor-host')!
+  const atMax = wheelOn(host, { deltaY: -100, ctrlKey: true })
+  expect(atMax.defaultPrevented).toBe(true)
+  expect(t.onFontSizeChange).not.toHaveBeenCalled()
+  wheelOn(host, { deltaY: 100, ctrlKey: true })
+  expect(t.onFontSizeChange).toHaveBeenLastCalledWith(31)
+  await t.unmount()
+
+  const min = setup({ fontSize: 10 })
+  await min.mount('')
+  const atMin = wheelOn(min.host.querySelector('.mdp-editor-host')!, { deltaY: 100, ctrlKey: true })
+  expect(atMin.defaultPrevented).toBe(true)
+  expect(min.onFontSizeChange).not.toHaveBeenCalled()
+  await min.unmount()
+})
+
+it('焦点在编辑区时 Ctrl+0 恢复默认 16 px；已是默认值时只提示不重复回调', async () => {
+  const t = setup({ fontSize: 22 })
+  await t.mount('# A\n\n正文')
+  const reset = () => {
+    const event = new KeyboardEvent('keydown', { key: '0', ctrlKey: true, bubbles: true, cancelable: true })
+    act(() => {
+      t.host.querySelector('.ProseMirror')!.dispatchEvent(event)
+    })
+    return event
+  }
+  expect(reset().defaultPrevented).toBe(true)
+  expect(t.onFontSizeChange).toHaveBeenCalledTimes(1)
+  expect(t.onFontSizeChange).toHaveBeenCalledWith(16)
+  expect(t.host.textContent).toContain('字号 16 px')
+  expect(reset().defaultPrevented).toBe(true)
+  expect(t.onFontSizeChange).toHaveBeenCalledTimes(1)
   await t.unmount()
 })
 

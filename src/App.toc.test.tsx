@@ -64,14 +64,19 @@ function createEditor(doc: PMNode): FakeEditor {
 const bridge = vi.hoisted(() => ({
   onReady: null as ((editor: unknown) => void) | null,
   live: null as unknown,
+  onFontSizeChange: null as ((size: number) => void) | null,
 }))
+
+/** 正文字号的启动读取结果，按用例改写 */
+const fontSizeApi = vi.hoisted(() => ({ load: async (): Promise<number> => 16 }))
 
 vi.mock('./components/TiptapEditor', async () => {
   const React = await import('react')
   return {
-    TiptapEditor: React.forwardRef<unknown, { onReady: (editor: unknown) => void }>(
+    TiptapEditor: React.forwardRef<unknown, { onReady: (editor: unknown) => void; onFontSizeChange: (size: number) => void }>(
       function FakeTiptapEditor(props, ref) {
         bridge.onReady = props.onReady
+        bridge.onFontSizeChange = props.onFontSizeChange
         React.useImperativeHandle(ref, () => ({
           getEditor: () => bridge.live,
           // 程序化载入：把正文同步进活实例的文档，供 TOC 扫描
@@ -114,6 +119,8 @@ vi.mock('./api', async (importOriginal) => {
     listSystemFonts: async () => [],
     getEditorFontFamily: async () => null,
     getEditorContentWidthPercent: async () => null,
+    getEditorFontSize: () => fontSizeApi.load(),
+    setEditorFontSize: vi.fn(async (size: number) => size),
     getThemeMode: async () => 'system',
     getShowHidden: async () => false,
     exitApp: async () => {},
@@ -137,6 +144,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 }))
 
 import App from './App'
+import { setEditorFontSize } from './api'
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 
@@ -167,6 +175,9 @@ beforeEach(() => {
   }
   bridge.onReady = null
   bridge.live = null
+  bridge.onFontSizeChange = null
+  fontSizeApi.load = async () => 16
+  vi.mocked(setEditorFontSize).mockClear()
   localStorage.clear()
   document.body.innerHTML = ''
   host = document.createElement('div')
@@ -216,4 +227,47 @@ it('恢复标签后收到陈旧实例的 onReady，TOC 不被空文档覆盖', a
   })
   await settle()
   expect(tocTexts()).toEqual(['恢复标题'])
+})
+
+/** 应用根节点上的正文字号变量（px） */
+const fontSizeVar = () =>
+  (host.querySelector('.mdp-app') as HTMLElement | null)?.style.getPropertyValue('--editor-font-size') ?? ''
+
+// v1.0.12：Ctrl+滚轮缩放的启动读取与持久化
+it('启动时读取正文字号并写入编辑区 CSS 变量', async () => {
+  fontSizeApi.load = async () => 20
+  await mountApp()
+  expect(fontSizeVar()).toBe('20px')
+})
+
+it('正文字号读取失败时按默认 16 处理，不作为启动错误提示', async () => {
+  fontSizeApi.load = async () => {
+    throw new Error('字号配置读取失败')
+  }
+  await mountApp()
+  expect(fontSizeVar()).toBe('16px')
+  expect(host.textContent).not.toContain('字号配置读取失败')
+})
+
+it('正文字号变化后防抖写入配置：连续调整只落盘一次，且写入最终值', async () => {
+  await mountApp()
+  expect(bridge.onFontSizeChange).not.toBeNull()
+  vi.useFakeTimers()
+  try {
+    act(() => {
+      for (const size of [17, 18, 19, 20]) bridge.onFontSizeChange!(size)
+    })
+    expect(setEditorFontSize).not.toHaveBeenCalled()
+    act(() => {
+      vi.advanceTimersByTime(399)
+    })
+    expect(setEditorFontSize).not.toHaveBeenCalled()
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(setEditorFontSize).toHaveBeenCalledTimes(1)
+    expect(setEditorFontSize).toHaveBeenCalledWith(20)
+  } finally {
+    vi.useRealTimers()
+  }
 })

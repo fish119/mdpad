@@ -4,6 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
   errMsg,
   getEditorContentWidthPercent,
+  getEditorFontSize,
   getEditorFontFamily,
   getOpenTabs,
   getShowHidden,
@@ -19,6 +20,7 @@ import type { ThemeMode } from '../api'
 import type { Tab, TreeNode, Workspace } from '../types'
 import { isSupportedOpenPath, restoreTabs, toOpenTabRecords } from '../utils/tabs'
 import { applyTheme, resolveTheme, systemPrefersDark } from '../utils/theme'
+import { clampEditorFontSize } from '../utils/editorZoom'
 
 export interface BootstrapDeps {
   setWorkspaces: Dispatch<SetStateAction<Workspace[]>>
@@ -26,6 +28,7 @@ export interface BootstrapDeps {
   setExpanded: Dispatch<SetStateAction<Set<string>>>
   setEditorFontFamily: Dispatch<SetStateAction<string | null>>
   setContentWidthPercent: Dispatch<SetStateAction<number>>
+  setEditorFontSize: Dispatch<SetStateAction<number>>
   setThemeMode: Dispatch<SetStateAction<ThemeMode>>
   setShowHidden: Dispatch<SetStateAction<boolean>>
   setError: Dispatch<SetStateAction<string | null>>
@@ -87,6 +90,7 @@ export function useBootstrap(deps: BootstrapDeps): BootstrapApi {
       setWorkspaces,
       setEditorFontFamily,
       setContentWidthPercent,
+      setEditorFontSize,
       setThemeMode,
       setShowHidden,
       setTrees,
@@ -97,10 +101,11 @@ export function useBootstrap(deps: BootstrapDeps): BootstrapApi {
       (ws) => ({ ws, error: null as unknown }),
       (error: unknown) => ({ ws: [] as Workspace[], error }),
     )
-    const [themeResult, fontResult, widthResult, hiddenResult] = await Promise.allSettled([
+    const [themeResult, fontResult, widthResult, fontSizeResult, hiddenResult] = await Promise.allSettled([
       getThemeMode(),
       getEditorFontFamily(),
       getEditorContentWidthPercent(),
+      getEditorFontSize(),
       getShowHidden(),
     ])
 
@@ -110,6 +115,8 @@ export function useBootstrap(deps: BootstrapDeps): BootstrapApi {
     applyTheme(resolveTheme(mode, systemPrefersDark()))
     if (fontResult.status === 'fulfilled') setEditorFontFamily(fontResult.value)
     if (widthResult.status === 'fulfilled') setContentWidthPercent(widthResult.value ?? 70)
+    // 正文字号读取失败时保持默认 16，不作为启动错误提示
+    if (fontSizeResult.status === 'fulfilled') setEditorFontSize(clampEditorFontSize(fontSizeResult.value))
     if (hiddenResult.status === 'fulfilled') setShowHidden(hiddenResult.value)
     const failed = [themeResult, fontResult, widthResult].find((r) => r.status === 'rejected')
     if (failed?.status === 'rejected') setError(errMsg(failed.reason))

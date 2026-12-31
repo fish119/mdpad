@@ -27,6 +27,7 @@ import {
   pasteFromMenu as pasteFromMenuAction,
   type TableCommand,
 } from './editorActions'
+import { EDITOR_FONT_SIZE_DEFAULT, createWheelZoomStepper, isResetZoomKey, zoomFontSize } from '../utils/editorZoom'
 
 export type { LoadResult, TiptapEditorHandle } from '../utils/tiptapDoc'
 
@@ -43,10 +44,14 @@ interface Props {
   onChange: (md: string) => void
   /** 初始内容未通过编辑器校验时回调（程序化载入的结果由 loadContent 返回值表达），由父组件提示用户 */
   onLoadError: (message: string) => void
+  /** 编辑区正文字号（px），由上层持有并持久化 */
+  fontSize: number
+  /** Ctrl+滚轮 / Ctrl+0 调整字号后回调，传入新字号 */
+  onFontSizeChange: (size: number) => void
 }
 
 export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function TiptapEditor(
-  { initialContent, onReady, onChange, onLoadError },
+  { initialContent, onReady, onChange, onLoadError, fontSize, onFontSizeChange },
   ref,
 ) {
   // 实例常驻、不随标签切换重建，因此初始内容只在首次渲染取一次；之后的切换全部走 loadContent
@@ -59,6 +64,24 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
   const { forcePlainPasteRef, forcePlainTimerRef, consumeForcePlainPaste } = useForcePlainPaste()
   const { editorMenu, setEditorMenu } = useEditorMenu()
   const { menuHint, menuHintTimerRef, showMenuHint } = useMenuHint()
+  /** 缩放用到的最新值经 ref 供只绑定一次的滚轮监听读取；滚轮连续触发时以本地值为准，不等上层状态更新 */
+  const fontSizeRef = useRef(fontSize)
+  const onFontSizeChangeRef = useRef(onFontSizeChange)
+  const showMenuHintRef = useRef(showMenuHint)
+  useEffect(() => {
+    fontSizeRef.current = fontSize
+    onFontSizeChangeRef.current = onFontSizeChange
+    showMenuHintRef.current = showMenuHint
+  })
+
+  /** 应用新字号并给出短暂提示；字号未变化（已在边界或是默认值）时只提示不回调 */
+  function applyFontSize(next: number) {
+    if (next !== fontSizeRef.current) {
+      fontSizeRef.current = next
+      onFontSizeChangeRef.current(next)
+    }
+    showMenuHintRef.current(`字号 ${next} px`)
+  }
 
   const editor = useEditor({
     extensions,
@@ -103,6 +126,12 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
       },
       // Ctrl+Shift+V：仅置一次性标志，不阻止默认粘贴（由 handlePaste 消费后走纯文本分支）
       handleKeyDown: (_view, event) => {
+        // Ctrl+0：正文字号恢复默认
+        if (isResetZoomKey(event)) {
+          event.preventDefault()
+          applyFontSize(EDITOR_FONT_SIZE_DEFAULT)
+          return true
+        }
         if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey) return false
         if ((event.key || '').toLowerCase() !== 'v') return false
         forcePlainPasteRef.current = true
@@ -158,6 +187,25 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
 
   useEffect(() => {
     editorRef.current = editor
+  }, [editor])
+
+  // Ctrl+滚轮缩放正文。必须用原生非 passive 监听：React 的 onWheel 是 passive 的，无法阻止页面滚动。
+  // 监听随编辑器实例绑定（宿主节点在实例创建后才会渲染）。
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    const step = createWheelZoomStepper()
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return
+      // 带 Ctrl 的滚轮一律不滚动页面，即使字号已在边界
+      event.preventDefault()
+      const steps = step(event.deltaY, event.deltaMode)
+      if (steps !== 0) applyFontSize(zoomFontSize(fontSizeRef.current, steps))
+    }
+    host.addEventListener('wheel', onWheel, { passive: false })
+    return () => host.removeEventListener('wheel', onWheel)
+    // applyFontSize 只读写 ref，不依赖渲染值
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [editor])
 
   // 卸载时清掉 Ctrl+Shift+V 的兜底复位定时器与右键菜单提示定时器
