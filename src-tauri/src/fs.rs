@@ -20,6 +20,9 @@ struct AppConfig {
     editor_font_family: Option<String>,
     #[serde(default)]
     editor_content_width_percent: Option<u8>,
+    /// v1.0.12 正文字号（px，10～32）；缺省按 16 处理。
+    #[serde(default)]
+    editor_font_size: Option<u8>,
     /// 上次关闭前打开的标签列表（仅文件路径，草稿不持久化）；顺序即标签顺序。
     #[serde(default)]
     open_tabs: Vec<OpenTab>,
@@ -360,6 +363,31 @@ pub fn set_editor_content_width_percent(percent: u8) -> Result<u8, String> {
         config.editor_content_width_percent = Some(percent);
     })?;
     Ok(percent)
+}
+
+/// 正文字号（px）的可选范围与默认值
+const EDITOR_FONT_SIZE_MIN: u8 = 10;
+const EDITOR_FONT_SIZE_MAX: u8 = 32;
+const EDITOR_FONT_SIZE_DEFAULT: u8 = 16;
+
+/// 规范化正文字号：缺失取默认值，越界夹取到范围内（配置被手工改坏时读取也不会得到异常字号）。
+fn normalize_editor_font_size(size: Option<u8>) -> u8 {
+    size.unwrap_or(EDITOR_FONT_SIZE_DEFAULT)
+        .clamp(EDITOR_FONT_SIZE_MIN, EDITOR_FONT_SIZE_MAX)
+}
+
+#[tauri::command]
+pub fn get_editor_font_size() -> Result<u8, String> {
+    with_config(|config| normalize_editor_font_size(config.editor_font_size))
+}
+
+#[tauri::command]
+pub fn set_editor_font_size(size: u8) -> Result<u8, String> {
+    let size = normalize_editor_font_size(Some(size));
+    update_config(|config| {
+        config.editor_font_size = Some(size);
+    })?;
+    Ok(size)
 }
 
 /// 规范化主题偏好：仅接受 system / light / dark，其余（缺失、空串、未知值）一律回退 system。
@@ -789,9 +817,9 @@ pub fn write_file(
 #[cfg(test)]
 mod tests {
     use super::{
-        AppConfig, MAX_READ_FILE_SIZE, is_case_only_rename, normalize_path, normalize_theme_mode,
-        path_compare_key, paths_equal, read_dir_recursive, read_file, rename_entry_impl, resolve_renamed_name,
-        unique_rename_temp_path,
+        AppConfig, MAX_READ_FILE_SIZE, is_case_only_rename, normalize_editor_font_size, normalize_path,
+        normalize_theme_mode, path_compare_key, paths_equal, read_dir_recursive, read_file, rename_entry_impl,
+        resolve_renamed_name, unique_rename_temp_path,
     };
     use crate::watcher::WatcherState;
     use std::fs;
@@ -1038,6 +1066,31 @@ mod tests {
         assert_eq!(normalize_theme_mode(config.theme_mode.as_deref()), "system");
         assert_eq!(config.show_hidden, None);
         assert!(config.workspaces.is_empty());
+    }
+
+    #[test]
+    fn editor_font_size_defaults_and_clamps() {
+        assert_eq!(normalize_editor_font_size(None), 16);
+        assert_eq!(normalize_editor_font_size(Some(10)), 10);
+        assert_eq!(normalize_editor_font_size(Some(16)), 16);
+        assert_eq!(normalize_editor_font_size(Some(32)), 32);
+        assert_eq!(normalize_editor_font_size(Some(9)), 10);
+        assert_eq!(normalize_editor_font_size(Some(33)), 32);
+        assert_eq!(normalize_editor_font_size(Some(255)), 32);
+    }
+
+    #[test]
+    fn editor_font_size_reads_default_from_old_config_and_round_trips_in_new_config() {
+        let old: AppConfig = serde_json::from_str(r#"{"workspaces":[]}"#).expect("旧配置应可解析");
+        assert_eq!(normalize_editor_font_size(old.editor_font_size), 16);
+
+        // 写入后的配置序列化再读回，字号保持不变；其余字段不受影响
+        let mut config = old;
+        config.editor_font_size = Some(normalize_editor_font_size(Some(48)));
+        let text = serde_json::to_string(&config).expect("配置应可序列化");
+        let reloaded: AppConfig = serde_json::from_str(&text).expect("新配置应可解析");
+        assert_eq!(normalize_editor_font_size(reloaded.editor_font_size), 32);
+        assert!(reloaded.workspaces.is_empty());
     }
 
     #[test]
