@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { CellSelection, TableMap } from '@tiptap/pm/tables'
 import { TiptapEditor, type TiptapEditorHandle } from './TiptapEditor'
 import { lowlight } from '../editor/highlightLanguages'
+import { isEditorDocBlank, readMarkdown } from '../utils/tiptapDoc'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -154,6 +155,114 @@ it('焦点在编辑区时 Ctrl+0 恢复默认 16 px；已是默认值时只提�
   expect(t.host.textContent).toContain('字号 16 px')
   expect(reset().defaultPrevented).toBe(true)
   expect(t.onFontSizeChange).toHaveBeenCalledTimes(1)
+  await t.unmount()
+})
+
+// v1.0.12：正文延迟序列化 —— 全文序列化开销大，不放在输入的同步路径上
+it('用户输入的同步路径不序列化正文；停止输入 250ms 后只序列化一次并上报，继续输入则重新计时', async () => {
+  const t = setup()
+  await t.mount('# A\n\n正文')
+  const ed = t.handle()!.getEditor()!
+  const serialize = vi.spyOn(ed, 'getMarkdown')
+  vi.useFakeTimers()
+  try {
+    ed.commands.setTextSelection(ed.state.doc.nodeSize - 2)
+    const type = (text: string) =>
+      act(() => {
+        ed.commands.insertContent(text)
+      })
+    type('一')
+    expect(serialize).not.toHaveBeenCalled()
+    expect(t.onChange).not.toHaveBeenCalled()
+
+    await act(async () => {
+      vi.advanceTimersByTime(200)
+    })
+    type('二')
+    await act(async () => {
+      vi.advanceTimersByTime(249)
+    })
+    expect(serialize).not.toHaveBeenCalled()
+    await act(async () => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(serialize).toHaveBeenCalledTimes(1)
+    expect(t.onChange).toHaveBeenCalledTimes(1)
+    expect(t.onChange.mock.calls[0][0]).toContain('正文一二')
+  } finally {
+    vi.useRealTimers()
+  }
+  await t.unmount()
+})
+
+it('flushMarkdown 立即上报待处理的编辑并取消定时器；没有待处理内容时返回 false 且不序列化', async () => {
+  const t = setup()
+  await t.mount('# A\n\n正文')
+  const ed = t.handle()!.getEditor()!
+  const serialize = vi.spyOn(ed, 'getMarkdown')
+  expect(t.handle()!.flushMarkdown()).toBe(false)
+  act(() => {
+    ed.commands.setTextSelection(ed.state.doc.nodeSize - 2)
+    ed.commands.insertContent('!')
+  })
+  expect(t.handle()!.flushMarkdown()).toBe(true)
+  expect(t.onChange).toHaveBeenCalledTimes(1)
+  expect(t.onChange.mock.calls[0][0]).toContain('正文!')
+  // 已上报的内容不会在定时器到期时重复上报
+  expect(t.handle()!.flushMarkdown()).toBe(false)
+  expect(serialize).toHaveBeenCalledTimes(1)
+  await t.unmount()
+})
+
+it('loadContent 前先把当前文档尚未上报的编辑交给上层；载入本身不产生上报', async () => {
+  const t = setup()
+  await t.mount('# A\n\nAAA')
+  const ed = t.handle()!.getEditor()!
+  act(() => {
+    ed.commands.setTextSelection(ed.state.doc.nodeSize - 2)
+    ed.commands.insertContent('!')
+  })
+  expect(t.onChange).not.toHaveBeenCalled()
+  await act(async () => {
+    t.handle()!.loadContent('# B\n\nBBB', null)
+  })
+  expect(t.onChange).toHaveBeenCalledTimes(1)
+  expect(t.onChange.mock.calls[0][0]).toBe('# A\n\nAAA!')
+  await act(async () => {
+    t.handle()!.loadContent('# C\n\nCCC', null)
+  })
+  expect(t.onChange).toHaveBeenCalledTimes(1)
+  await t.unmount()
+})
+
+it('readMarkdown 按文档缓存：文档不变时只序列化一次；isEditorDocBlank 只认单个空段落', async () => {
+  const t = setup()
+  await t.mount('')
+  const ed = t.handle()!.getEditor()!
+  expect(isEditorDocBlank(ed)).toBe(true)
+  act(() => {
+    t.handle()!.loadContent('只有空格', null)
+  })
+  expect(isEditorDocBlank(ed)).toBe(false)
+  act(() => {
+    t.handle()!.loadContent('# 标题', null)
+  })
+  expect(isEditorDocBlank(ed)).toBe(false)
+
+  const serialize = vi.spyOn(ed, 'getMarkdown')
+  const first = readMarkdown(ed)
+  expect(first).toContain('# 标题')
+  act(() => {
+    ed.commands.setTextSelection(2)
+  })
+  expect(readMarkdown(ed)).toBe(first)
+  expect(serialize).toHaveBeenCalledTimes(1)
+  act(() => {
+    ed.commands.setTextSelection(ed.state.doc.nodeSize - 2)
+    ed.commands.insertContent(' 正文')
+  })
+  expect(readMarkdown(ed)).toContain('正文')
+  expect(serialize).toHaveBeenCalledTimes(2)
   await t.unmount()
 })
 

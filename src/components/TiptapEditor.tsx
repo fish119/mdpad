@@ -6,7 +6,12 @@ import type { TabSelection } from '../types'
 import { matrixToHtmlTable, matrixToTsv, parseClipboard } from '../utils/tableClipboard'
 import { hasMarkdownSyntax, hasSemanticRichTextHtml } from '../utils/markdownPaste'
 import { extensions } from '../editor/extensions'
-import { loadIntoEditor, programmaticLoadSet } from '../utils/tiptapDoc'
+import {
+  MARKDOWN_FLUSH_DELAY_MS,
+  loadIntoEditor,
+  programmaticLoadSet,
+  readMarkdown,
+} from '../utils/tiptapDoc'
 import type { TiptapEditorHandle } from '../utils/tiptapDoc'
 import {
   isSelectionInCodeBlock,
@@ -40,7 +45,11 @@ interface Props {
   initialContent: string
   /** 编辑器实例就绪时回调（每次新建 editor 都会触发，标签切换不会） */
   onReady: (editor: Editor) => void
-  /** 用户输入导致内容变更时回调，传入当前 Markdown 字符串；程序化载入不触发 */
+  /**
+   * 用户输入导致内容变更时回调，传入当前 Markdown 字符串；程序化载入不触发。
+   * 全文序列化开销大，不在输入的同步路径上做：停止输入 250ms 后上报一次；
+   * 期间若有保存、切换标签等读取方要求（flushMarkdown / loadContent），会立即上报。
+   */
   onChange: (md: string) => void
   /** 初始内容未通过编辑器校验时回调（程序化载入的结果由 loadContent 返回值表达），由父组件提示用户 */
   onLoadError: (message: string) => void
@@ -64,6 +73,35 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
   const { forcePlainPasteRef, forcePlainTimerRef, consumeForcePlainPaste } = useForcePlainPaste()
   const { editorMenu, setEditorMenu } = useEditorMenu()
   const { menuHint, menuHintTimerRef, showMenuHint } = useMenuHint()
+  /** 正文上报的最新回调，供延迟序列化的定时器读取 */
+  const onChangeRef = useRef(onChange)
+  /** 尚未序列化上报的用户编辑：所属实例与去抖定时器 */
+  const pendingFlushRef = useRef<{ instance: Editor; timer: number } | null>(null)
+  useEffect(() => {
+    onChangeRef.current = onChange
+  })
+
+  /** 立即上报待处理的编辑；返回是否有待处理内容 */
+  function flushMarkdown(): boolean {
+    const pending = pendingFlushRef.current
+    if (!pending) return false
+    pendingFlushRef.current = null
+    window.clearTimeout(pending.timer)
+    if (!pending.instance.isDestroyed) onChangeRef.current(readMarkdown(pending.instance))
+    return true
+  }
+
+  /** 用户输入后先登记，停止输入 MARKDOWN_FLUSH_DELAY_MS 后再序列化一次；继续输入则重新计时 */
+  function scheduleMarkdownFlush(instance: Editor) {
+    const pending = pendingFlushRef.current
+    if (pending && pending.instance === instance) window.clearTimeout(pending.timer)
+    const timer = window.setTimeout(() => {
+      // 登记仍是最新时才上报；期间若已 flush（保存 / 切换标签）或被更新的登记替换，这里不再动作
+      if (pendingFlushRef.current?.timer === timer) flushMarkdown()
+    }, MARKDOWN_FLUSH_DELAY_MS)
+    pendingFlushRef.current = { instance, timer }
+  }
+
   /** 缩放用到的最新值经 ref 供只绑定一次的滚轮监听读取；滚轮连续触发时以本地值为准，不等上层状态更新 */
   const fontSizeRef = useRef(fontSize)
   const onFontSizeChangeRef = useRef(onFontSizeChange)
@@ -177,8 +215,8 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
       onReady(instance)
     },
     onUpdate: ({ editor }) => {
-      onChange(editor.getMarkdown())
       updateTableButton(editor)
+      scheduleMarkdownFlush(editor)
     },
     onSelectionUpdate: ({ editor }) => {
       updateTableButton(editor)
@@ -213,6 +251,8 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
     return () => {
       if (forcePlainTimerRef.current !== null) window.clearTimeout(forcePlainTimerRef.current)
       if (menuHintTimerRef.current !== null) window.clearTimeout(menuHintTimerRef.current)
+      const pending = pendingFlushRef.current
+      if (pending) window.clearTimeout(pending.timer)
     }
   }, [])
 
@@ -220,9 +260,12 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, Props>(function Tipta
     getEditor() {
       return editor ?? null
     },
+    flushMarkdown,
     loadContent(md: string, selection?: TabSelection | null) {
       const ed = editor
       if (!ed || ed.isDestroyed) return 'failed'
+      // 编辑器即将换成另一篇文档：先把当前文档尚未上报的编辑交给上层，否则会随替换一起丢失
+      flushMarkdown()
       const result = loadIntoEditor(ed, md, selection)
       updateTableButton(ed)
       return result

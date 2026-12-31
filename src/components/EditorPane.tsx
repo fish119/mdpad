@@ -9,6 +9,7 @@ import { SourcePane } from './SourcePane'
 import type { TiptapEditorHandle } from './TiptapEditor'
 import type { PromptChoice, PromptState } from './dialogs/types'
 import { useEditorStats } from '../hooks/useEditorStats'
+import type { EditorChangeOrigin } from '../utils/tiptapDoc'
 
 export type EditorComponent = ComponentType<{
   ref?: Ref<TiptapEditorHandle>
@@ -45,7 +46,8 @@ export interface EditorPaneProps {
   /** 编辑区正文字号（px）及其调整回调（Ctrl+滚轮 / Ctrl+0） */
   editorFontSize: number
   onEditorFontSizeChange: (size: number) => void
-  onEditorChange: (md: string) => void
+  /** 正文变更：编辑器的上报是延迟的（origin = 'editor'），源码模式文本框直接给出全文（origin = 'source'） */
+  onEditorChange: (md: string, origin: EditorChangeOrigin) => void
   onEditorReady: (inst: Editor) => void
   openPrompt: (title: string, message: string, options?: Partial<PromptState>) => Promise<PromptChoice>
   handleOpenFileDialog: () => Promise<void>
@@ -76,7 +78,7 @@ export function EditorPane({
         }}
         initialContent=""
         onReady={onEditorReady}
-        onChange={onEditorChange}
+        onChange={(md) => onEditorChange(md, 'editor')}
         fontSize={editorFontSize}
         onFontSizeChange={onEditorFontSizeChange}
         onLoadError={(message) => {
@@ -150,7 +152,7 @@ export function EditorPane({
                     tabId={activeTabId}
                     reloadTick={sourceReloadTick}
                     text={sourceText}
-                    onChange={onEditorChange}
+                    onChange={(md) => onEditorChange(md, 'source')}
                   />
                 ) : null}
               </>

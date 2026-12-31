@@ -7,6 +7,7 @@ import type { Editor } from '@tiptap/core'
 import { Schema, type Node as PMNode } from '@tiptap/pm/model'
 import type { TiptapEditorHandle } from '../components/TiptapEditor'
 import { extractToc } from '../components/TocPanel'
+import type { Tab } from '../types'
 import { useAppInteractions } from './useAppInteractions'
 import type { AppInteractions, AppInteractionsDeps } from './useAppInteractions'
 
@@ -194,6 +195,7 @@ describe('useAppInteractions TOC（P-7）', () => {
       getEditor: () => editor as unknown as Editor,
       loadContent: () => 'ok',
       getSelection: () => null,
+      flushMarkdown: () => false,
     }
     const deps = createDeps({ editorRef: { current: handle } })
     await mount(deps)
@@ -223,6 +225,7 @@ describe('useAppInteractions TOC（P-7）', () => {
       getEditor: () => live as unknown as Editor,
       loadContent: () => 'ok',
       getSelection: () => null,
+      flushMarkdown: () => false,
     }
     const deps = createDeps({ editorRef: { current: handle } })
     await mount(deps)
@@ -274,5 +277,152 @@ describe('useAppInteractions TOC（P-7）', () => {
       editorB.emit('destroy')
     })
     expect(editorB.listenerCount('update')).toBe(0)
+  })
+})
+
+describe('useAppInteractions 正文登记与延迟上报（v1.0.12）', () => {
+  function makeTab(patch: Partial<Tab>): Tab {
+    return {
+      id: 'file',
+      path: 'E:\\docs\\a.md',
+      title: 'a.md',
+      dirty: false,
+      lastSavedContent: '# A',
+      scrollTop: 0,
+      selection: null,
+      externalChange: null,
+      unsupportedReason: null,
+      lineEnding: '\n',
+      trailingNewline: false,
+      ...patch,
+    }
+  }
+  const paragraph = (text: string) => schema.nodes.doc.create(null, [schema.nodes.paragraph.create(null, text ? schema.text(text) : null)])
+
+  it('编辑器上报的正文写入按键时登记的标签，而不是此刻的激活标签', async () => {
+    const file = makeTab({ id: 'file' })
+    const other = makeTab({ id: 'other', path: 'E:\\docs\\b.md', title: 'b.md' })
+    const tabsRef = { current: [file, other] }
+    const activeTabIdRef = { current: 'file' }
+    const contentRef = { current: new Map([['file', '# A'], ['other', '# B']]) }
+    const deps = createDeps({
+      tabsRef,
+      activeTabIdRef,
+      contentRef,
+      getTab: (id) => tabsRef.current.find((tab) => tab.id === id),
+    })
+    await mount(deps)
+
+    act(() => {
+      apiRef.current!.onEditorEdit(createFakeEditor(paragraph('A')) as unknown as Editor)
+    })
+    // 按键的同步路径：只做簿记，正文保持原值
+    expect(deps.editVersionRef.current.get('file')).toBe(1)
+    expect(deps.scheduleSave).toHaveBeenCalledWith('file')
+    expect(contentRef.current.get('file')).toBe('# A')
+
+    // 上报到来前激活标签已切换：正文仍归入按键时的标签
+    activeTabIdRef.current = 'other'
+    act(() => {
+      apiRef.current!.onEditorChange('# A edited', 'editor')
+    })
+    expect(contentRef.current.get('file')).toBe('# A edited')
+    expect(contentRef.current.get('other')).toBe('# B')
+    expect(deps.editVersionRef.current.get('other')).toBeUndefined()
+  })
+
+  it('源码模式直接给出全文：按激活标签处理，版本号与保存排程同步完成，编辑器里未上报的编辑先各归其位', async () => {
+    const file = makeTab({ id: 'file' })
+    const tabsRef = { current: [file] }
+    const activeTabIdRef = { current: 'file' }
+    const contentRef = { current: new Map([['file', '# A']]) }
+    const flushMarkdown = vi.fn(() => false)
+    const deps = createDeps({
+      tabsRef,
+      activeTabIdRef,
+      contentRef,
+      getTab: (id) => tabsRef.current.find((tab) => tab.id === id),
+      editorRef: {
+        current: { getEditor: () => null, loadContent: () => 'ok', getSelection: () => null, flushMarkdown },
+      },
+    })
+    await mount(deps)
+    act(() => {
+      apiRef.current!.onEditorChange('# 源码', 'source')
+    })
+    expect(flushMarkdown).toHaveBeenCalledTimes(1)
+    expect(contentRef.current.get('file')).toBe('# 源码')
+    expect(deps.editVersionRef.current.get('file')).toBe(1)
+    expect(deps.scheduleSave).toHaveBeenCalledWith('file')
+  })
+
+  it('草稿：按键时按文档是否为空保守置脏，收到正文后按正文修正', async () => {
+    const draft = makeTab({ id: 'draft', path: null, title: '草稿', lastSavedContent: '' })
+    const tabsRef = { current: [draft] }
+    const activeTabIdRef = { current: 'draft' }
+    const contentRef = { current: new Map() }
+    const deps = createDeps({
+      tabsRef,
+      activeTabIdRef,
+      contentRef,
+      getTab: (id) => tabsRef.current.find((tab) => tab.id === id),
+      // 与真实实现一致：更新会写回标签列表，后续判断读到的是最新 dirty
+      updateTab: vi.fn((id: string, patch: Partial<Tab>) => {
+        tabsRef.current = tabsRef.current.map((tab) => (tab.id === id ? { ...tab, ...patch } : tab))
+      }),
+    })
+    await mount(deps)
+    const edit = (text: string) =>
+      act(() => {
+        apiRef.current!.onEditorEdit(createFakeEditor(paragraph(text)) as unknown as Editor)
+      })
+
+    edit('')
+    expect(deps.updateTab).not.toHaveBeenCalled()
+    edit('内容')
+    expect(deps.updateTab).toHaveBeenLastCalledWith('draft', { dirty: true })
+    // 草稿不自动保存
+    expect(deps.scheduleSave).not.toHaveBeenCalled()
+
+    act(() => {
+      apiRef.current!.onEditorChange('   ', 'editor')
+    })
+    expect(contentRef.current.get('draft')).toBe('   ')
+    expect(deps.updateTab).toHaveBeenLastCalledWith('draft', { dirty: false })
+  })
+
+  it('目录未变时不重复写入状态；标题变化时才更新', async () => {
+    const headingDoc = (text: string) =>
+      schema.nodes.doc.create(null, [schema.nodes.heading.create({ level: 1 }, schema.text(text))])
+    const editor = createFakeEditor(headingDoc('标题'))
+    const handle: TiptapEditorHandle = {
+      getEditor: () => editor as unknown as Editor,
+      loadContent: () => 'ok',
+      getSelection: () => null,
+      flushMarkdown: () => false,
+    }
+    const deps = createDeps({ editorRef: { current: handle } })
+    await mount(deps)
+    await act(async () => {
+      apiRef.current!.onEditorReady(editor as unknown as Editor)
+    })
+    vi.mocked(deps.setTocItems).mockClear()
+
+    act(() => {
+      editor.emit('update')
+    })
+    expect(deps.setTocItems).toHaveBeenCalledTimes(1)
+    act(() => {
+      editor.emit('update')
+      editor.emit('update')
+    })
+    expect(deps.setTocItems).toHaveBeenCalledTimes(1)
+
+    editor.state.doc = headingDoc('新标题')
+    act(() => {
+      editor.emit('update')
+    })
+    expect(deps.setTocItems).toHaveBeenCalledTimes(2)
+    expect(deps.setTocItems).toHaveBeenLastCalledWith([expect.objectContaining({ text: '新标题' })])
   })
 })

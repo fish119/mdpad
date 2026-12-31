@@ -19,6 +19,41 @@ export interface TiptapEditorHandle {
   loadContent: (md: string, selection?: TabSelection | null) => LoadResult
   /** 当前选区快照（绝对偏移），供切走标签时保存 */
   getSelection: () => TabSelection | null
+  /**
+   * 立即上报尚未序列化的用户编辑（正常情况下停止输入 250ms 后才上报），返回是否有待上报内容。
+   * 保存、切换标签等要读取正文的路径先调用它，随后读到的才是最新内容。
+   */
+  flushMarkdown: () => boolean
+}
+
+/** 正文变更的来源：富文本编辑器（延迟上报）或源码模式文本框（直接给出全文） */
+export type EditorChangeOrigin = 'editor' | 'source'
+
+/** 用户停止输入多久后，编辑器把正文序列化为 Markdown 上报；必须短于自动保存的 500ms 防抖 */
+export const MARKDOWN_FLUSH_DELAY_MS = 250
+
+/** 各编辑器实例最近一次序列化的正文，按文档对象缓存 */
+const markdownCache = new WeakMap<Editor, { doc: PMDoc; md: string }>()
+
+/**
+ * 读取编辑器当前文档的 Markdown：同一份文档只序列化一次，之后直接复用。
+ * ProseMirror 文档不可变，对象相同即内容相同，缓存不会过期；文档一变（对象不同）就重新序列化。
+ */
+export function readMarkdown(ed: Editor): string {
+  const { doc } = ed.state
+  const cached = markdownCache.get(ed)
+  if (cached && cached.doc === doc) return cached.md
+  const md = ed.getMarkdown()
+  markdownCache.set(ed, { doc, md })
+  return md
+}
+
+/** 文档是否只有一个空段落：草稿据此在按键时保守判断「有没有内容」，精确判断以序列化后的正文为准 */
+export function isEditorDocBlank(ed: Editor): boolean {
+  const { doc } = ed.state
+  if (doc.childCount !== 1) return false
+  const first = doc.firstChild
+  return first !== null && first.type.name === 'paragraph' && first.content.size === 0
 }
 
 /**

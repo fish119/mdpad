@@ -5,6 +5,7 @@ import type { ContextMenuState, Tab } from '../types'
 import type { PromptChoice, PromptState, SaveGuardAction, SaveGuardState } from '../components/dialogs/types'
 import { extractToc, type TocItem } from '../components/TocPanel'
 import type { TiptapEditorHandle } from '../components/TiptapEditor'
+import { isEditorDocBlank, type EditorChangeOrigin } from '../utils/tiptapDoc'
 import type { ExternalPromptState } from './useExternalChanges'
 import { usePromptNotice } from './usePromptNotice'
 import { useFileActions } from './useFileActions'
@@ -97,6 +98,10 @@ export function useAppInteractions(deps: AppInteractionsDeps) {
 
   /** 当前挂在活实例上的 TOC update 监听，供实例重建 / 销毁时解绑 */
   const tocUpdateRef = useRef<{ inst: Editor; handler: () => void } | null>(null)
+  /** 有用户编辑但尚未收到序列化正文的标签：编辑器延迟上报的正文写入该标签，而不是写入此刻的激活标签 */
+  const pendingMarkdownTabRef = useRef<string | null>(null)
+  /** 最近一次写入目录状态的结果：目录没变时不重复触发渲染 */
+  const lastTocRef = useRef<TocItem[] | null>(null)
 
   const { openPrompt, closePrompt, showNotice, persistWidth } = usePromptNotice({
     setNotice,
@@ -154,20 +159,69 @@ export function useAppInteractions(deps: AppInteractionsDeps) {
   // ==========================================================================
   // 编辑器回调
   // ==========================================================================
-  /** 用户输入：正文写入 contentRef，dirty 显式置位；文件标签安排自动保存 */
-  function onEditorChange(md: string) {
-    const id = activeTabIdRef.current
-    const tab = id === null ? undefined : getTab(id)
-    if (id === null || !tab) return
-    contentRef.current.set(id, md)
+  /**
+   * 登记一次用户编辑：版本号递增、dirty 显式置位、文件标签安排自动保存。
+   * 只做常数时间的簿记，不碰全文，可在每次按键时同步调用。
+   */
+  function markEdited(id: string, hasContent: boolean) {
+    const tab = getTab(id)
+    if (!tab) return
+    pendingMarkdownTabRef.current = id
     editVersionRef.current.set(id, (editVersionRef.current.get(id) ?? 0) + 1)
     // 文件标签只要编辑过就算未保存；草稿仅在真的有内容时才算
-    const nextDirty = tab.path !== null || md.trim().length > 0
+    const nextDirty = tab.path !== null || hasContent
     if (tab.dirty !== nextDirty) updateTab(id, { dirty: nextDirty })
     // 写盘保护中的标签不安排自动保存，改动保留在标签里等用户裁决
     if (tab.path !== null && tab.unsupportedReason === null) scheduleSave(id)
-    // 每次内容变更立刻重扫 TOC —— 这是最可靠的时机，不会漏掉任何用户输入
-    rescanTocNow()
+  }
+
+  /** 富文本编辑器的用户输入（每次按键同步调用）：只登记，正文稍后经 onEditorChange 延迟上报 */
+  function onEditorEdit(inst: Editor) {
+    const id = activeTabIdRef.current
+    if (id === null) return
+    markEdited(id, !isEditorDocBlank(inst))
+  }
+
+  /**
+   * 收到正文。编辑器在停止输入后或被读取方要求时上报（origin = 'editor'）；
+   * 源码模式文本框直接给出全文（origin = 'source'）。
+   */
+  function onEditorChange(md: string, origin: EditorChangeOrigin = 'source') {
+    if (origin === 'source') {
+      // 源码框属于当前激活标签；编辑器里若还有别的标签未上报的编辑，先让它们各归其位
+      editorRef.current?.flushMarkdown()
+      const id = activeTabIdRef.current
+      if (id === null) return
+      contentRef.current.set(id, md)
+      markEdited(id, md.trim().length > 0)
+      return
+    }
+    // 编辑器上报的正文归属按键时登记的标签；此刻的激活标签可能已经切换
+    const id = pendingMarkdownTabRef.current
+    if (id === null) return
+    pendingMarkdownTabRef.current = null
+    contentRef.current.set(id, md)
+    // 草稿是否有内容以正文为准，修正按键时的保守判断
+    const tab = getTab(id)
+    const hasContent = md.trim().length > 0
+    if (tab && tab.path === null && tab.dirty !== hasContent) updateTab(id, { dirty: hasContent })
+  }
+
+  /** 目录内容没变（例如只在正文里输入）时不重复写入状态，避免每次按键都重渲染目录面板 */
+  function setTocIfChanged(next: TocItem[]) {
+    const last = lastTocRef.current
+    if (
+      last !== null &&
+      last.length === next.length &&
+      last.every(
+        (item, index) =>
+          item.id === next[index].id && item.level === next[index].level && item.text === next[index].text,
+      )
+    ) {
+      return
+    }
+    lastTocRef.current = next
+    setTocItems(next)
   }
 
   function onEditorReady(inst: Editor) {
@@ -186,8 +240,9 @@ export function useAppInteractions(deps: AppInteractionsDeps) {
     const prev = tocUpdateRef.current
     if (prev) prev.inst.off('update', prev.handler)
     const onUpdate = () => {
-      // 每次 update 再扫一次（兜底）
-      setTocItems(extractToc(inst))
+      // 每次 update 登记编辑并更新目录：这是最可靠的时机，不会漏掉任何用户输入
+      onEditorEdit(inst)
+      setTocIfChanged(extractToc(inst))
     }
     inst.on('update', onUpdate)
     // 实例销毁时解绑（Tiptap destroy() 先 emit('destroy') 再清理全部监听）
@@ -268,6 +323,7 @@ export function useAppInteractions(deps: AppInteractionsDeps) {
     handleNewDraft: fileActions.handleNewDraft,
     guardDirtyTab,
     onEditorChange,
+    onEditorEdit,
     onEditorReady,
     handleTocJump,
   }
