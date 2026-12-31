@@ -23,3 +23,6 @@ logs/
 
 # 文档临时目录
 docs/tmp/
+
+# 发版产物（zip 不入库，由 build:portable --release 生成）
+MDPad-v*-win64-portable.zip

@@ -9,6 +9,7 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "build:portable": "node scripts/build-portable.mjs",
+    "bump-version": "node scripts/bump-version.mjs",
     "check": "node scripts/check.mjs",
     "lint": "oxlint",
     "test": "vitest run",

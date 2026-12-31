@@ -13,10 +13,11 @@ Windows 桌面端纯本地离线 Markdown 编辑器（Tauri v2 + React + TS + Vi
 
 - **全量门禁**：`npm run check`（依次执行 `tsc -b`、`oxlint`、`vitest run`、`cargo test`、`cargo clippy`）。
 - **工具路径**：统一使用 `npm run` 或项目本地 `node_modules/.bin/`，禁止 `npx`，禁止无 `-b` 的 `tsc --noEmit`。
-- **便携构建**：`npm run build:portable`（仅用户明确授权时执行）。
+- **版本号对齐**：`npm run bump-version -- x.y.z`（禁止手工改六处版本号）；`npm run bump-version -- --check` 只核对。
+- **便携构建**：`npm run build:portable`（仅用户明确授权时执行）；发版时加 `-- --release` 自动打 zip、算 SHA256 并写发布记录。
 
 ## 上下文与 Skill 路由
 
 - **大文件按需读码**：超过 300 行的文件先搜索定位行号再分段读取（测试文件除外）。
-- **技术踩坑**：改动 Rust / Tauri / Tiptap 前必读 `.agents/skills/tauri-tiptap-pitfalls/SKILL.md`。
-- **协作与发版**：开发与迭代遵循 `docs/workflow.md` 与 `mdpad-go` Skill；发布遵循 `mdpad-releasing` Skill。
+- **技术踩坑**：改动 Tiptap 扩展或页内拖拽前必读 `.agents/skills/tauri-tiptap-pitfalls/SKILL.md`。
+- **协作与发版**：单任务直通、多任务版本规划与施工遵循 `mdpad-go` Skill；发布遵循 `mdpad-releasing` Skill。需求池唯一入口 `docs/requirements/inbox.md`。
