@@ -21,3 +21,4 @@ Windows 桌面端纯本地离线 Markdown 编辑器（Tauri v2 + React + TS + Vi
 - **大文件按需读码**：超过 300 行的文件先搜索定位行号再分段读取（测试文件除外）。
 - **技术踩坑**：改动 Tiptap 扩展或页内拖拽前必读 `.agents/skills/tauri-tiptap-pitfalls/SKILL.md`。
 - **协作与发版**：单任务直通、多任务版本规划与施工遵循 `mdpad-go` Skill；发布遵循 `mdpad-releasing` Skill。需求池唯一入口 `docs/requirements/inbox.md`。
+- **自动真机测试**：交给用户真机验收前，必须先由子代理（模型固定 `magpie` / `auto/hy4.1-flash`）用「自动电脑操作」做真机测试，主会话不得自己操作桌面；性能复测用 `mdpad-perf-test` Skill。
