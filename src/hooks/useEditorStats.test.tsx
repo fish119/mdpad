@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TiptapEditor, type TiptapEditorHandle } from '../components/TiptapEditor'
 import { countChars, countLines, countWords } from '../utils/textStats'
-import { loadIntoEditor } from '../utils/tiptapDoc'
+import { docTextForStats, loadIntoEditor } from '../utils/tiptapDoc'
 import { FULL_STATS_DELAY_MS, useEditorStats, type EditorStats } from './useEditorStats'
 
 const INITIAL_MD = '# 标题\n\nHello world 你好'
@@ -121,7 +121,7 @@ it('首次统计在停顿后计算一次；连续输入的同步路径不序列�
   expect(latest).toBeNull()
   await waitReal(FULL_STATS_DELAY_MS)
   expect(serialize).toHaveBeenCalledTimes(1)
-  const text = editor().state.doc.textContent
+  const text = docTextForStats(editor().state.doc)
   expect(latest).toEqual({
     words: countWords(text),
     chars: countChars(text),
@@ -148,7 +148,7 @@ it('首次统计在停顿后计算一次；连续输入的同步路径不序列�
   expect(serialize).toHaveBeenCalledTimes(1)
   await advance(1)
   expect(serialize).toHaveBeenCalledTimes(2)
-  expect(latest!.words).toBe(countWords(editor().state.doc.textContent))
+  expect(latest!.words).toBe(countWords(docTextForStats(editor().state.doc)))
 })
 
 it('移动光标立即刷新行列与选中字数，不触发序列化，也不重算全篇统计', async () => {
@@ -199,7 +199,7 @@ it('程序化替换文档（不触发 update）后按新文档重新计算：空
   await advance(FULL_STATS_DELAY_MS)
   expect(serialize).toHaveBeenCalledTimes(1)
   expect(latest!.lines).toBe(3)
-  expect(latest!.words).toBe(countWords(editor().state.doc.textContent))
+  expect(latest!.words).toBe(countWords(docTextForStats(editor().state.doc)))
 })
 
 it('loadIntoEditor 同步路径不调用 getMarkdown，延迟后只计算一次全文统计', async () => {
@@ -226,8 +226,8 @@ it('loadIntoEditor 同步路径不调用 getMarkdown，延迟后只计算一次�
   await advance(1)
   expect(serialize).toHaveBeenCalledTimes(1)
   expect(latest!.lines).toBe(countLines(nextMd))
-  expect(latest!.words).toBe(countWords(ed.state.doc.textContent))
-  expect(latest!.chars).toBe(countChars(ed.state.doc.textContent))
+  expect(latest!.words).toBe(countWords(docTextForStats(ed.state.doc)))
+  expect(latest!.chars).toBe(countChars(docTextForStats(ed.state.doc)))
   // 之后不再重复计算
   await advance(FULL_STATS_DELAY_MS * 3)
   expect(serialize).toHaveBeenCalledTimes(1)
@@ -255,7 +255,7 @@ it('编辑器句柄 loadContent 同步路径不调用 getMarkdown，延迟后只
   await advance(1)
   expect(serialize).toHaveBeenCalledTimes(1)
   expect(latest!.lines).toBe(countLines(nextMd))
-  expect(latest!.words).toBe(countWords(editor().state.doc.textContent))
+  expect(latest!.words).toBe(countWords(docTextForStats(editor().state.doc)))
   await advance(FULL_STATS_DELAY_MS * 3)
   expect(serialize).toHaveBeenCalledTimes(1)
 })
@@ -301,7 +301,7 @@ it('编辑器实例晚于标签激活才挂载时，就绪后自动订阅并在�
   while (latest === null && Date.now() - start < 1500) await waitReal(10)
   expect(latest).not.toBeNull()
   expect(serialize).toHaveBeenCalledTimes(1)
-  const text = editor().state.doc.textContent
+  const text = docTextForStats(editor().state.doc)
   expect(latest).toEqual({
     words: countWords(text),
     chars: countChars(text),
@@ -319,4 +319,53 @@ it('编辑器实例晚于标签激活才挂载时，就绪后自动订阅并在�
     setDeferredActiveTab!(null)
   })
   expect(latest).toBeNull()
+})
+
+it('软换行与硬换行得到相同统计，硬换行两侧的英文词与数字分开计数', async () => {
+  await mount()
+  await waitReal(FULL_STATS_DELAY_MS * 2)
+  const soft = [
+    '第一行正文',
+    '第二行正文包含 ZEBRA7731',
+    '第三行正文SMOKE-C1SMOKE-C2SMOKE-ASMOKE-SRC',
+    'EXTERNAL-EDIT-1',
+  ].join('\n')
+  const hard = soft.replace(/\n/g, '  \n')
+  vi.useFakeTimers()
+
+  await act(async () => {
+    expect(editorRef.current!.loadContent(soft, null)).toBe('ok')
+  })
+  await advance(FULL_STATS_DELAY_MS)
+  const softStats = latest!
+  expect(softStats.words).toBe(20)
+
+  await act(async () => {
+    expect(editorRef.current!.loadContent(hard, null)).toBe('ok')
+  })
+  await advance(FULL_STATS_DELAY_MS)
+  const hardStats = latest!
+  expect(hardStats.words).toBe(20)
+  expect(hardStats.words).toBe(softStats.words)
+  expect(hardStats.chars).toBe(softStats.chars)
+  expect(hardStats.lines).toBe(softStats.lines)
+  expect(hardStats.lines).toBe(4)
+})
+
+it('不含硬换行的文档（含图片原子节点）统计与修复前口径一致', async () => {
+  await mount()
+  await waitReal(FULL_STATS_DELAY_MS * 2)
+  vi.useFakeTimers()
+  const md = '# 封面\n\n![配图](cover.png)\n\n正文'
+
+  await act(async () => {
+    expect(editorRef.current!.loadContent(md, null)).toBe('ok')
+  })
+  await advance(FULL_STATS_DELAY_MS)
+  const ed = editor()
+  const oldText = ed.state.doc.textContent
+  expect(oldText).not.toContain('配图')
+  expect(latest!.words).toBe(countWords(oldText))
+  expect(latest!.chars).toBe(countChars(oldText))
+  expect(latest!.lines).toBe(countLines(md))
 })

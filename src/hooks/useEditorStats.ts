@@ -3,7 +3,7 @@ import type { MutableRefObject } from 'react'
 import type { Node as PMDoc } from '@tiptap/pm/model'
 import type { TiptapEditorHandle } from '../components/TiptapEditor'
 import { countChars, countLines, countWords } from '../utils/textStats'
-import { readMarkdown } from '../utils/tiptapDoc'
+import { docTextForStats, readMarkdown } from '../utils/tiptapDoc'
 
 export interface EditorStats {
   words: number
@@ -65,7 +65,7 @@ export function useEditorStats({
     const computeFull = () => {
       const { doc } = editor.state
       if (cached && cached.doc === doc) return cached
-      const text = doc.textContent
+      const text = docTextForStats(doc)
       const blank = text.trim() === ''
       const full: FullStats = blank
         ? { words: 0, chars: 0, lines: 0 }

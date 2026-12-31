@@ -48,6 +48,17 @@ export function readMarkdown(ed: Editor): string {
   return md
 }
 
+/**
+ * 统计用的纯文本提取：在 doc.textContent 的基础上把硬换行（hardBreak）映射为换行分隔符，
+ * 使软换行（文本里的 \n）与硬换行（行尾两空格 / Shift+Enter）得到相同的词数口径。
+ * 其他叶子节点仍不计入文本；块边界不插入分隔符，保持现有跨块计数口径不变。
+ */
+export function docTextForStats(doc: PMDoc): string {
+  return doc.textBetween(0, doc.content.size, '', (node) =>
+    node.type.name === 'hardBreak' ? '\n' : (node.type.spec.leafText?.(node) ?? ''),
+  )
+}
+
 /** 文档是否只有一个空段落：草稿据此在按键时保守判断「有没有内容」，精确判断以序列化后的正文为准 */
 export function isEditorDocBlank(ed: Editor): boolean {
   const { doc } = ed.state

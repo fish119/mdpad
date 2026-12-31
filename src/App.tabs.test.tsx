@@ -14,6 +14,9 @@ const FILES: Record<string, string> = {
   [`${DIR}\\degraded.md`]: '# 降级\n\n正文\n',
   // CRLF 行尾且以换行结尾：保存后风格必须保持
   [`${DIR}\\crlf.md`]: '# 回车\r\n\r\n正文\r\n',
+  // 硬换行（行尾两空格 + 换行）：词数统计不得把换行两侧英文拼成一个词
+  [`${DIR}\\hard.md`]:
+    '第一行正文  \n第二行正文包含 ZEBRA7731  \n第三行正文SMOKE-C1SMOKE-C2SMOKE-ASMOKE-SRC  \nEXTERNAL-EDIT-1',
 }
 
 /** 可变的会话恢复结果：getOpenTabs 返回它 */
@@ -353,6 +356,59 @@ it('启动无标签，从文件树打开首个文件：无需额外交互即显�
   expect(editorText()).toBe('AAAA')
   // 打开动作之后不做任何点击 / 按键 / 切换，等待统计出现
   expect(await waitForText('字数 1 · 字符数 4 · 行数 3')).toBe(true)
+})
+
+it('硬换行文件：打开、切走再切回、末尾输入再删除、重启恢复四处字数一致', async () => {
+  const HARD = `${DIR}\\hard.md`
+  const EXPECTED = '字数 20 · 字符数 73 · 行数 4'
+  await mountApp()
+  await openFile(`${DIR}\\a.md`)
+  await openFile(HARD)
+  expect(editorText()).toContain('第一行正文')
+  expect(await waitForText(EXPECTED)).toBe(true)
+
+  // 切走再切回：从 contentRef 重新载入同一份硬换行 Markdown
+  await clickTab(0)
+  await clickTab(1)
+  expect(await waitForText(EXPECTED)).toBe(true)
+
+  // 末尾输入一个字符再删除
+  const ed = liveEditor()
+  await act(async () => {
+    ed.commands.focus('end')
+    ed.commands.insertContent('X')
+  })
+  await act(async () => {
+    ed.commands.deleteRange({ from: ed.state.selection.from - 1, to: ed.state.selection.from })
+  })
+  await act(async () => {
+    await new Promise<void>((r) => setTimeout(r, 400))
+  })
+  expect(host.textContent).toContain(EXPECTED)
+
+  // 关闭程序再启动：以恢复上次标签的方式重新挂载
+  await act(async () => {
+    root.unmount()
+  })
+  document.body.innerHTML = ''
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  restore = {
+    tabs: [{ path: HARD, title: 'hard.md' }],
+    skipped: 0,
+    activeTabPath: HARD,
+  }
+  await act(async () => {
+    root.render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    )
+  })
+  await settle()
+  expect(activeTitle()).toContain('hard.md')
+  expect(await waitForText(EXPECTED)).toBe(true)
 })
 
 it('编辑当前标签：防抖后自动保存到该标签的文件', async () => {
